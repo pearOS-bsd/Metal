@@ -428,6 +428,10 @@ static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n)
 - (void)endEncoding { pmw_rec(_cb->_list, PMWC_END, NULL, 0); }
 @end
 
+/* PEAR_METAL_CBTRACE=1: every 5 s, how many command buffers were committed, answered by the helper, finished (handlers run) and how many drawables were presented */
+static volatile long cbt_commit, cbt_answer, cbt_finish, cbt_present;
+static void *cbt_thread(void *a) { (void)a; for (;;) { sleep(5); char b[200]; snprintf(b, sizeof b, "PearMetalDriver: command buffers committed %ld answered %ld finished %ld, drawables presented %ld\n", cbt_commit, cbt_answer, cbt_finish, cbt_present); say(b); } return NULL; }
+static void cbt_start(void) { static dispatch_once_t once; if (getenv("PEAR_METAL_CBTRACE")) dispatch_once(&once, ^{ pthread_t t; pthread_create(&t, NULL, cbt_thread, NULL); pthread_detach(t); }); }
 static dispatch_queue_t pear_completion_queue(void)
 {
 	static dispatch_queue_t q; static dispatch_once_t once;
@@ -484,12 +488,14 @@ static dispatch_queue_t pear_completion_queue(void)
 {
 	pthread_mutex_lock(&_mx); _status = st; _error = [err retain]; pthread_cond_broadcast(&_cv); pthread_mutex_unlock(&_mx);
 	for (MTLCommandBufferHandler h in _completed) h(self);
+	__sync_fetch_and_add(&cbt_finish, 1);
 	[_keep removeAllObjects];
 	[self release];				/* the reference that commit took */
 }
 - (void)commit
 {
 	[self retain];
+	cbt_start(); __sync_fetch_and_add(&cbt_commit, 1);
 	NSMutableData *q = [NSMutableData data]; uint64_t qid = (uint64_t)(uintptr_t)_queue; [q appendBytes:&qid length:8]; [q appendData:_list];
 	pthread_mutex_lock(&_mx); _status = MTLCommandBufferStatusCommitted; pthread_mutex_unlock(&_mx);
 	NSData *a = nil;
@@ -499,6 +505,8 @@ static dispatch_queue_t pear_completion_queue(void)
 	for (MTLCommandBufferHandler h in _scheduled) h(self);
 	pmw_send(PMW_WAIT, &_sid, 8, NULL, ^(uint32_t st, NSData *ans) {
 		uint32_t code = st ? 5 : pmw_u32(ans, 0);
+		__sync_fetch_and_add(&cbt_answer, 1);
+		if (code != 4) { char b[300]; snprintf(b, sizeof b, "PearMetalDriver: command buffer %llu ended with status %u: %.*s\n", (unsigned long long)_sid, code, (int)MIN(ans.length > 4 ? ans.length - 4 : 0, (NSUInteger)200), ans.length > 4 ? (const char *)ans.bytes + 4 : ""); say(b); }
 		NSError *err = code == 4 ? nil : [NSError errorWithDomain:@"MTLCommandBufferErrorDomain" code:1 userInfo:@{ NSLocalizedDescriptionKey: ans.length > 4 ? [[[NSString alloc] initWithBytes:(const char *)ans.bytes + 4 length:ans.length - 4 encoding:NSUTF8StringEncoding] autorelease] : @"the helper failed" }];
 		/* the handlers run on a queue of their own, not on the reader thread of the socket: a completed handler that presents a drawable or makes
 		 * a resource waits for answers that only the reader thread can read (on the Mac they run on Metal's completion queue too) */
@@ -510,7 +518,7 @@ static dispatch_queue_t pear_completion_queue(void)
 - (void)waitUntilCompleted { pthread_mutex_lock(&_mx); while (_status < MTLCommandBufferStatusCompleted) pthread_cond_wait(&_cv, &_mx); pthread_mutex_unlock(&_mx); }
 /* the drawable is presented when the GPU is done with the command buffer: on the Mac the present is scheduled and the display waits for the GPU's
  * writes through the drawable's fences; here nothing tells the window server when the helper's work ends, so the present waits for completion */
-- (void)presentDrawable:(id<MTLDrawable>)d { id<MTLDrawable> dr = [d retain]; [self addCompletedHandler:^(id<MTLCommandBuffer> b) { (void)b; [dr present]; [dr release]; }]; }
+- (void)presentDrawable:(id<MTLDrawable>)d { id<MTLDrawable> dr = [d retain]; [self addCompletedHandler:^(id<MTLCommandBuffer> b) { (void)b; [dr present]; __sync_fetch_and_add(&cbt_present, 1); [dr release]; }]; }
 - (void)presentDrawable:(id<MTLDrawable>)d atTime:(CFTimeInterval)t { id<MTLDrawable> dr = [d retain]; [self addCompletedHandler:^(id<MTLCommandBuffer> b) { (void)b; [dr presentAtTime:t]; [dr release]; }]; }
 - (void)presentDrawable:(id<MTLDrawable>)d afterMinimumDuration:(CFTimeInterval)t { id<MTLDrawable> dr = [d retain]; [self addCompletedHandler:^(id<MTLCommandBuffer> b) { (void)b; [dr presentAfterMinimumDuration:t]; [dr release]; }]; }
 - (void)pushDebugGroup:(NSString *)s {}
