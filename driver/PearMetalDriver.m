@@ -764,7 +764,11 @@ static BOOL pear_survey_resolve(id cls, SEL _cmd, SEL sel)
 		free(cl);
 	}
 }
-- (instancetype)initWithAcceleratorPort:(unsigned)port { if (getenv("PEAR_METAL_MSGLOG")) instrumentObjcMessageSends(YES); _acc = port; char b[100]; snprintf(b, sizeof b, "PearMetalDriver: initWithAcceleratorPort: %u\n", port); say(b); return self; }
+- (instancetype)initWithAcceleratorPort:(unsigned)port { if (getenv("PEAR_METAL_MSGLOG")) instrumentObjcMessageSends(YES); _acc = port; char b[100]; snprintf(b, sizeof b, "PearMetalDriver: initWithAcceleratorPort: %u\n", port); say(b);
+	/* without the Vulkan helper nothing would run on a GPU: there is no device, as on a Mac whose GPU has no driver (MTLCreateSystemDefaultDevice answers nil and RenderBox, Core Image ... draw on the CPU;
+	 * a device without the helper made RenderBox abort on a nil sampler state: the Dock's icons never came).  PEAR_METAL_NO_HELPER=1 keeps the device anyway, for tests of the driver alone */
+	if (pmw_connect() != 0 && !getenv("PEAR_METAL_NO_HELPER")) { [self release]; return nil; }
+	return self; }
 - (void)dealloc { say("PearMetalDriver: dealloc (the base class dealloc is not run)\n"); }
 - (unsigned long)featureProfile { trace("device ", @selector(featureProfile)); return 10002; }
 - (NSString *)name { trace("device ", @selector(name)); return @"Pear Software GPU"; }
