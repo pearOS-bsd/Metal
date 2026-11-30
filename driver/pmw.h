@@ -23,6 +23,8 @@ enum pmw_op {
 	PMW_TEXTURE_REPLACE = 12, /* u64 tex, pmw_region, u32 level, u32 slice, u64 bytesPerRow, u64 bytesPerImage, the bytes -> nothing */
 	PMW_TEXTURE_GET = 13,	/* u64 tex, pmw_region, u32 level, u32 slice, u64 bytesPerRow, u64 bytesPerImage -> the bytes */
 	PMW_TEXTURE_IOSURFACE = 14, /* pmw_texture_desc, pmw_iosurface_plane -> u64 handle: a texture over the memory of an IOSurface (the helper opens it through darwinator's /dev/iosurface) */
+	PMW_TEXTURE_VIEW = 15,	/* u64 texture, u32 MTLPixelFormat -> u64 handle: newTextureViewWithPixelFormat: */
+	PMW_BUFFER_TEXTURE = 16, /* u64 buffer, u64 offset, u64 bytesPerRow, pmw_texture_desc -> u64 handle: -[MTLBuffer newTextureWithDescriptor:offset:bytesPerRow:] */
 	PMW_LIBRARY_NEW = 20,	/* the metallib (or AIR bitcode) bytes -> u64 handle, then the function names (NUL-separated) */
 	PMW_LIBRARY_FILE = 22,	/* a metallib path (NUL-terminated) the helper reads itself (a system library such as QuartzCore's, for a native client) -> as PMW_LIBRARY_NEW */
 	PMW_FUNCTION_NEW = 21,	/* u64 library, name (NUL-terminated) -> u64 handle, u32 function type (MTLFunctionType) */

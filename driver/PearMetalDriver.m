@@ -150,7 +150,29 @@ static size_t pear_bytes_per_pixel(MTLPixelFormat f)
 { @public id<MTLDevice> _device; NSString *_label; void *_mem; size_t _size; MTLTextureDescriptor *_desc; uint64_t _h; IOSurfaceRef _surface; NSUInteger _plane; }
 @end
 
+@implementation PearMTLBuffer (PearTextureOver)
+/* a texture over the buffer's memory (RenderBox's glyph and path data): the helper's texture over its buffer */
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)off bytesPerRow:(NSUInteger)bpr
+{
+	if (!_h) return nil;
+	pmw_texture_desc td = { (uint32_t)d.textureType, (uint32_t)d.pixelFormat, (uint32_t)d.usage, (uint32_t)d.storageMode, d.width, d.height, d.depth, d.mipmapLevelCount, d.sampleCount, d.arrayLength, (uint64_t)d.resourceOptions };
+	uint64_t w3[3] = { _h, off, bpr }; NSMutableData *q = [NSMutableData dataWithBytes:w3 length:24]; [q appendBytes:&td length:sizeof td]; NSData *a = nil;
+	if (pmw_send(PMW_BUFFER_TEXTURE, q.bytes, q.length, &a, nil) != 0) return nil;
+	PearMTLTexture *t = [[PearMTLTexture alloc] init]; t->_device = _device; t->_desc = [d copy]; t->_h = pmw_u64(a, 0); t->_size = bpr * d.height;
+	return t;
+}
+@end
+
 @implementation PearMTLTexture
+/* a view of the texture with another pixel format (the helper's Vulkan image view of the same image) */
+- (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)f
+{
+	if (!_h) return nil;
+	struct { uint64_t h; uint32_t f; } __attribute__((packed)) q = { _h, (uint32_t)f }; NSData *a = nil;
+	if (pmw_send(PMW_TEXTURE_VIEW, &q, sizeof q, &a, nil) != 0) return nil;
+	PearMTLTexture *t = [[PearMTLTexture alloc] init]; t->_device = _device; t->_desc = [_desc copy]; t->_desc.pixelFormat = f; t->_h = pmw_u64(a, 0); t->_size = _size;
+	return t;
+}
 - (void)dealloc { pmw_release(_h); free(_mem); if (_surface) CFRelease(_surface); [_desc release]; [_label release]; [super dealloc]; }
 - (id<MTLDevice>)device { return _device; }
 - (NSString *)label { return _label; }
@@ -256,7 +278,7 @@ static size_t pear_datatype_size(NSUInteger t)
 }
 /* a function, with the constant values it is specialized with (nil: none).  Apple's MTLFunctionConstantValues keeps them in its private storage; its own
  * -newIndexedConstantArray / -newNamedConstantArray give MTLIndexedConstantValue / MTLNamedConstantValue objects (index or name, dataType, data), read here */
-- (id<MTLFunction>)pear_functionWithName:(NSString *)name constants:(MTLFunctionConstantValues *)v
+- (id<MTLFunction>)pear_functionWithName:(NSString *)name constants:(MTLFunctionConstantValues *)v specializedName:(NSString *)spname
 {
 	NSMutableData *q = [NSMutableData dataWithBytes:&_h length:8]; [q appendBytes:name.UTF8String length:strlen(name.UTF8String) + 1];
 	SEL si = NSSelectorFromString(@"newIndexedConstantArray"), sn = NSSelectorFromString(@"newNamedConstantArray");
@@ -272,14 +294,18 @@ static size_t pear_datatype_size(NSUInteger t)
 		}
 		[ia release]; [na release];
 	}
+	if (spname.length) {	/* MTLFunctionDescriptor.specializedName: the name the function answers and links under (RenderBox makes its custom effect function as "custom_fn" this way) */
+		if (!(v && [v respondsToSelector:si])) { uint32_t z = 0; [q appendBytes:&z length:4]; }
+		[q appendBytes:spname.UTF8String length:strlen(spname.UTF8String) + 1];
+	}
 	NSData *a = nil;
 	if (pmw_send(PMW_FUNCTION_NEW, q.bytes, q.length, &a, nil) != 0) return nil;
-	PearMTLFunction *f = [[PearMTLFunction alloc] init]; f->_device = _device; f->_name = [name copy]; f->_h = pmw_u64(a, 0); f->_type = (MTLFunctionType)pmw_u32(a, 8);
+	PearMTLFunction *f = [[PearMTLFunction alloc] init]; f->_device = _device; f->_name = [(spname.length ? spname : name) copy]; f->_h = pmw_u64(a, 0); f->_type = (MTLFunctionType)pmw_u32(a, 8);
 	return f;
 }
-- (id<MTLFunction>)newFunctionWithName:(NSString *)name { return [self pear_functionWithName:name constants:nil]; }
-- (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)v error:(NSError **)e { id f = [self pear_functionWithName:name constants:v]; if (!f && e) *e = pmw_error(name, nil); return f; }
-- (id<MTLFunction>)newFunctionWithDescriptor:(MTLFunctionDescriptor *)d error:(NSError **)e { return [self newFunctionWithName:d.name constantValues:d.constantValues error:e]; }
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name { return [self pear_functionWithName:name constants:nil specializedName:nil]; }
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)v error:(NSError **)e { id f = [self pear_functionWithName:name constants:v specializedName:nil]; if (!f && e) *e = pmw_error(name, nil); return f; }
+- (id<MTLFunction>)newFunctionWithDescriptor:(MTLFunctionDescriptor *)d error:(NSError **)e { id f = [self pear_functionWithName:d.name constants:d.constantValues specializedName:d.specializedName]; if (!f && e) *e = pmw_error(d.name, nil); return f; }
 - (void)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)v completionHandler:(void (^)(id<MTLFunction>, NSError *))h { NSError *e = nil; id f = [self newFunctionWithName:name constantValues:v error:&e]; h(f, e); [f release]; }
 @end
 
@@ -691,7 +717,15 @@ static BOOL pear_survey_resolve(id cls, SEL _cmd, SEL sel)
 	NSMutableData *at = [NSMutableData data], *ly = [NSMutableData data]; uint32_t na = 0, nl = 0;
 	for (uint32_t i = 0; vd && i < 31; i++) { MTLVertexAttributeDescriptor *x = vd.attributes[i]; if (x.format == MTLVertexFormatInvalid) continue; uint32_t w[4] = { i, (uint32_t)x.format, (uint32_t)x.offset, (uint32_t)x.bufferIndex }; [at appendBytes:w length:16]; na++; }
 	for (uint32_t i = 0; vd && i < 31; i++) { MTLVertexBufferLayoutDescriptor *x = vd.layouts[i]; if (x.stride == 0) continue; uint32_t w[4] = { i, (uint32_t)x.stride, (uint32_t)x.stepFunction, (uint32_t)x.stepRate }; [ly appendBytes:w length:16]; nl++; }
-	if (na) { [q appendBytes:&na length:4]; [q appendData:at]; [q appendBytes:&nl length:4]; [q appendData:ly]; }
+	[q appendBytes:&na length:4]; [q appendData:at]; [q appendBytes:&nl length:4]; [q appendData:ly];	/* always (empty lists when there is no vertex descriptor): the linked functions follow */
+	/* the linked functions of each stage (MTLLinkedFunctions: functions, privateFunctions, binaryFunctions): u32 count, the helper's function handles; RenderBox links its
+	 * custom_fn this way (found 2026-11-30: "NeedsInput(LinkedFunction custom_fn)" from the helper) */
+	for (int st = 0; st < 2; st++) {
+		MTLLinkedFunctions *lf = st ? d.fragmentLinkedFunctions : d.vertexLinkedFunctions; NSMutableData *hs = [NSMutableData data]; uint32_t n = 0;
+		for (NSArray *list in lf ? @[ lf.functions ?: @[], lf.privateFunctions ?: @[], lf.binaryFunctions ?: @[] ] : @[]) for (id f in list) if ([f isKindOfClass:[PearMTLFunction class]]) { [hs appendBytes:&((PearMTLFunction *)f)->_h length:8]; n++; }
+		[q appendBytes:&n length:4]; [q appendData:hs];
+		if (getenv("PEAR_METAL_LIST")) { char b[400]; snprintf(b, sizeof b, "PearMetalDriver: pipeline %s / %s stage %d linked %u (object %s; functions %lu private %lu binary %lu; class of first %s)\n", [((PearMTLFunction *)d.vertexFunction)->_name UTF8String], d.fragmentFunction ? [((PearMTLFunction *)d.fragmentFunction)->_name UTF8String] : "-", st, n, lf ? object_getClassName(lf) : "nil", (unsigned long)lf.functions.count, (unsigned long)lf.privateFunctions.count, (unsigned long)lf.binaryFunctions.count, lf.functions.count ? object_getClassName(lf.functions[0]) : "-"); say(b); }
+	}
 	NSData *a = nil; if (pmw_send(PMW_RENDER_PSO_NEW, q.bytes, q.length, &a, nil) != 0) { if (e) *e = pmw_error(@"render pipeline", a); return nil; }
 	PearMTLRenderPipelineState *p = [[PearMTLRenderPipelineState alloc] init]; p->_device = self; p->_h = pmw_u64(a, 0); return p;
 }
@@ -699,6 +733,8 @@ static BOOL pear_survey_resolve(id cls, SEL _cmd, SEL sel)
 - (void)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d completionHandler:(MTLNewRenderPipelineStateCompletionHandler)h { NSError *e = nil; id p = [self newRenderPipelineStateWithDescriptor:d error:&e]; h(p, e); [p release]; }
 - (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)d { trace("depth stencil state (not applied yet)", NULL); PearMTLDepthStencilState *s = [[PearMTLDepthStencilState alloc] init]; s->_device = self; return s; }
 - (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
+- (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(MTLPixelFormat)f { return 16; }	/* a texture made from a buffer (RenderBox asks): its bytes per row and offset are multiples of this (16 as on Apple GPUs) */
+- (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(MTLPixelFormat)f { return 16; }
 - (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1024, 1024, 64); }
 - (BOOL)supportsFamily:(MTLGPUFamily)f { return f == MTLGPUFamilyCommon1 || f == MTLGPUFamilyCommon2 || f == MTLGPUFamilyMac2 || f == MTLGPUFamilyMetal3; }
 - (id<MTLCommandQueue>)newCommandQueue { trace("newCommandQueue", NULL); return [[PearMTLCommandQueue alloc] initWithDevice:self]; }

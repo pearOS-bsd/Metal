@@ -96,7 +96,7 @@ typedef void (^MTLNewComputePipelineStateCompletionHandler)(id<MTLComputePipelin
 @property float lodMinClamp, lodMaxClamp; @property MTLCompareFunction compareFunction;
 @end
 @interface MTLFunctionConstantValues : NSObject <NSCopying> @end
-@interface MTLFunctionDescriptor : NSObject <NSCopying> @property(copy) NSString *name; @property(copy) MTLFunctionConstantValues *constantValues; @end
+@interface MTLFunctionDescriptor : NSObject <NSCopying> @property(copy) NSString *name, *specializedName; @property(copy) MTLFunctionConstantValues *constantValues; @end
 @interface MTLComputePipelineDescriptor : NSObject <NSCopying> @property(strong) id<MTLFunction> computeFunction; @end
 @interface MTLVertexAttributeDescriptor : NSObject <NSCopying> @property MTLVertexFormat format; @property NSUInteger offset, bufferIndex; @end
 @interface MTLVertexBufferLayoutDescriptor : NSObject <NSCopying> @property NSUInteger stride, stepRate; @property MTLVertexStepFunction stepFunction; @end
@@ -109,10 +109,12 @@ typedef void (^MTLNewComputePipelineStateCompletionHandler)(id<MTLComputePipelin
 @property MTLBlendOperation rgbBlendOperation, alphaBlendOperation; @property MTLColorWriteMask writeMask;
 @end
 @interface MTLRenderPipelineColorAttachmentDescriptorArray : NSObject - (MTLRenderPipelineColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)i; @end
+@interface MTLLinkedFunctions : NSObject <NSCopying> @property(copy) NSArray *functions, *binaryFunctions, *privateFunctions; @property(copy) NSDictionary *groups; @end
 @interface MTLRenderPipelineDescriptor : NSObject <NSCopying>
 @property(strong) id<MTLFunction> vertexFunction, fragmentFunction; @property(copy) MTLVertexDescriptor *vertexDescriptor;
 @property(readonly) MTLRenderPipelineColorAttachmentDescriptorArray *colorAttachments;
 @property MTLPixelFormat depthAttachmentPixelFormat, stencilAttachmentPixelFormat; @property NSUInteger rasterSampleCount, sampleCount;
+@property(copy) MTLLinkedFunctions *vertexLinkedFunctions, *fragmentLinkedFunctions;
 @end
 @interface MTLRenderPassAttachmentDescriptor : NSObject <NSCopying>
 @property(strong) id<MTLTexture> texture; @property NSUInteger level, slice; @property MTLLoadAction loadAction; @property MTLStoreAction storeAction;
