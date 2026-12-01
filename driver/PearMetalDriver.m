@@ -588,6 +588,9 @@ static dispatch_queue_t pear_completion_queue(void)
 - (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor *)d { return [self commandBuffer]; }
 - (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences { return [self commandBuffer]; }
 - (void)insertDebugCaptureBoundary {}
+/* QuartzCore's context for Core Graphics (CA::OGL::new_metal_context, a PDFView drawing a page) gives the queue dispatch queues for submission and completion; our command buffers complete on their own */
+- (void)setSubmissionQueue:(dispatch_queue_t)q { (void)q; }
+- (void)setCompletionQueue:(dispatch_queue_t)q { (void)q; }
 /* MTLCommandQueue SPI that CoreImage / IconServices use (found 2026-11-30: -[PearMTLCommandQueue getGPUPriority] unrecognized in iconservicesagent): the queue's GPU priority, kept as given */
 - (unsigned int)getGPUPriority { return _prio; }
 - (BOOL)setGPUPriority:(unsigned int)p { _prio = p; return YES; }
