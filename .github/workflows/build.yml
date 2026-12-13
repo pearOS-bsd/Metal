@@ -1,0 +1,24 @@
+name: build
+on: [push, pull_request]
+jobs:
+  macos:
+    # The driver against Apple's headers, and the tests against Apple's own Metal: what they expect of the API is what a Mac does.  Their run on pearOS
+    # needs the dyld cache of the owner's Mac, so it cannot be done here (docs/API-SURFACE.md says how it is measured).
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: driver
+        run: sh driver/build.sh "$RUNNER_TEMP/out"
+      - name: tests build
+        run: |
+          for t in compute render nocopy state; do
+            clang -arch x86_64 -fobjc-arc -framework Foundation -framework Metal "tests/$t.m" -o "$RUNNER_TEMP/$t"
+          done
+          clang -arch x86_64 -framework Foundation -framework Metal tools/apisurface/apisurface.c -o "$RUNNER_TEMP/apisurface"
+      - name: tests run (Apple's Metal)
+        run: |
+          for t in nocopy state; do
+            "$RUNNER_TEMP/$t" > "$RUNNER_TEMP/$t.log" 2>&1 && code=0 || code=$?
+            cat "$RUNNER_TEMP/$t.log"
+            if grep -q "device (none)" "$RUNNER_TEMP/$t.log"; then echo "::notice::this runner has no Metal device: $t not run"; elif [ $code != 0 ]; then exit $code; fi
+          done
