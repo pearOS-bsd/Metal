@@ -4,7 +4,9 @@ Metal.framework for pearOS BSD: the Metal API (`MTLDevice`, `MTLCommandQueue`, b
 
 **Layer 2 (core frameworks).** Why: Apple's `RenderBox` (SwiftUI's renderer), CoreImage, QuartzCore's glass effects and every Metal application draw through it. See the `SwiftUI` repository.
 
-Status (2026-11-28): **works end to end on pearOS** for compute and render: a Mac program through Apple's Metal.framework, `PearMetalDriver` (this repository) and `pear-metal-helper` (pearOS-bsd/metal2vulkan, GPL, behind a socket: `docs/HELPER-PROTOCOL.md`) on Vulkan (lavapipe in the VM); `tests/compute` and `tests/render` pass.  Next: IOSurface-backed textures and drawables (CoreAnimation, WindowServer), the SPI that RenderBox asks, the image (helper build and start, the bundle in /System/Library/Extensions).
+Status (2026-12-14): **compute and render work end to end on pearOS** (lab VM, lavapipe): a Mac program through Apple's Metal.framework, `PearMetalDriver` (this repository) and `pear-metal-helper` (pearOS-bsd/metal2vulkan, GPL, behind a socket: `docs/HELPER-PROTOCOL.md`).  Apple's RenderBox renders SwiftUI's `Canvas`, gradients and blurs into its surfaces, but WindowServer does not composite them yet.  What programs ask, what is missing and in which order, and what using a real GPU needs: `docs/API-SURFACE.md`.
+
+Tests (build on a Mac, run on both): `tests/compute`, `tests/render`, `tests/surface`, `tests/nocopy` (no-copy buffers), `tests/state` (depth/stencil, blend colour, texture copies, buffer offsets, device limits).
 
 ## Plan
 1. Surface first: `docs/API-SURFACE.md` lists every `MTL*` symbol and protocol selector that real RenderBox, SwiftUICore, QuartzCore and CoreImage import (read with REA from the cache, never committed), ordered by use.

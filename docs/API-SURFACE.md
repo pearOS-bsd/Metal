@@ -1,0 +1,75 @@
+# Metal API surface: what programs ask, what we answer
+
+Measured on 2026-12-14 on the FreeBSD lab VM (lavapipe) with the real `Metal.framework` of macOS 26.7.2 and `PearMetalDriver`, and compared with the same programs on macOS 26.7.2.
+
+## How it is measured
+* `tools/apisurface` runs **on pearOS**: it loads a framework from the cache, reads the selectors the image references (`__objc_selrefs`), matches them against the methods of the Metal protocols (read from Apple's `Metal.framework` at run time) and says whether our class implements each one.  A reference is an upper bound: the image can send it, not necessarily does.
+* `apisurface --queries` asks the device every `max...` / `supports...` / size question; run it on the Mac and on pearOS and compare.
+* A run of a program with `PEAR_METAL_MISSING=1` logs each selector sent to a `PearMTL*` object that nobody implements; `PEAR_METAL_DUMP=DIR` writes the IOSurfaces each command buffer used, so what the GPU drew can be seen without the window server.
+
+## Surface by protocol, before this round (public and SPI methods together)
+| protocol | implemented | inherited from Apple's base class | missing |
+|---|---|---|---|
+| MTLDevice | 33 | 551 | 40 |
+| MTLCommandQueue | 14 | 0 | 44 |
+| MTLCommandBuffer | 30 | 0 | 62 |
+| MTLRenderCommandEncoder | 47 | 0 | 140 |
+| MTLComputeCommandEncoder | 23 | 0 | 52 |
+| MTLBlitCommandEncoder | 15 | 0 | 31 |
+| MTLBuffer | 21 | 0 | 28 |
+| MTLTexture | 39 | 0 | 47 |
+| MTLLibrary / MTLFunction | 10 / 11 | 0 | 17 / 25 |
+| MTLRenderPipelineState / MTLComputePipelineState | 7 / 8 | 0 | 20 / 11 |
+| MTLHeap, MTLFence, MTLEvent, MTLSharedEvent, MTLArgumentEncoder, MTLParallelRenderCommandEncoder, MTLIndirectCommandBuffer, MTLDynamicLibrary, MTLBinaryArchive, MTLVisibleFunctionTable | no class at all | | all |
+
+"Implemented" counted empty methods too: several state setters recorded nothing (below).
+
+After this round: MTLDevice 35 / 549 / 40, MTLCommandBuffer 31 / 0 / 61, MTLRenderCommandEncoder 48 / 0 / 139, MTLBlitCommandEncoder 19 / 0 / 27 (and the state setters that were empty now record).
+
+## What real programs did
+| program | on pearOS before | cause |
+|---|---|---|
+| SwiftUI `Canvas` + `drawingGroup` | nothing drawn | RenderBox commits with `commitAndWaitUntilSubmitted`, which answered 0: nothing was committed |
+| SwiftUI gradients with 3 or more stops (linear, radial, angular, elliptical) | black | `newBufferWithBytesNoCopy:` made a buffer the helper never saw |
+| SwiftUI, any of the above, **on screen** | text only | WindowServer drops the rest of the commit (`ca_scene: unknown command 0x40`): the surface RenderBox rendered is correct (`PEAR_METAL_DUMP`) but never composited.  **Owner: WindowServer, open** |
+| Calculator | no window content; after the language data was added it stops with `SIGILL` in SwiftUICore (a Swift trap inside a `dispatch_once`) before drawing | not identified; it has made no Metal call that is missing up to that point.  **Open** |
+
+RenderBox itself aborts at start when `RenderBox.framework/Resources/default.metallib` is absent (`load_library`); the lab VM lacked it (the image gets it from `macdeps`).
+
+## Gaps, in order
+Order: what stops or corrupts what a real program draws, then what the four frameworks reference most.
+
+| # | gap | who references it | state |
+|---|---|---|---|
+| 1 | `commitAndWaitUntilSubmitted` | QuartzCore, RenderBox | done |
+| 2 | `newBufferWithBytesNoCopy:` (RenderBox gradients) | RenderBox at run time | done |
+| 3 | Render state silently dropped: depth/stencil state, stencil reference, blend colour, fill mode, depth bias, depth clip; compute `setBufferOffset:atIndex:` | RenderBox at run time (depth/stencil, reference) | done (fill mode, depth bias, depth clip: no test yet) |
+| 4 | Blit: texture to texture (three forms), `generateMipmapsForTexture:` | CoreImage, MetalKit, QuartzCore, RenderBox | done (mipmaps and the slice/level form: no test yet) |
+| 5 | `maxBufferLength` answered 0; `currentAllocatedSize` crashed | CoreImage, MetalKit | done |
+| 6 | Show what was rendered: WindowServer command `0x40` | every SwiftUI drawing | open, WindowServer |
+| 7 | Device queries answered by Apple's base class differ from a Mac (about 75): 63 of the inherited methods are referenced, for example `supportsArgumentBuffers`, `supportsInt64`, `supportsSIMDGroup`, `recommendedMaxWorkingSetSize` answer 0; `supportsPlacementSparse` crashes | CoreImage, QuartzCore, MetalKit | open; a feature must work before the query says yes |
+| 8 | `MTLHeap` (`newHeapWithDescriptor:`), `newTextureWithBytesNoCopy:` | QuartzCore, RenderBox | open |
+| 9 | `MTLEvent` / `MTLSharedEvent`, `encodeSignalEvent:value:`, `encodeWaitForEvent:value:`, `MTLFence` | QuartzCore, RenderBox | open |
+| 10 | Textures: `newTextureViewWithPixelFormat:textureType:levels:slices:` (+ swizzle, descriptor), `iosurface` of a buffer, `rotation`, `compressionType` | CoreImage, QuartzCore | open |
+| 11 | Compute: `setTexture:atIndex:`, `setSamplerState:atIndex:`, indirect dispatch; render `setFragmentTexture:...samplerState:...`, line width, tile shading | CoreImage, QuartzCore | open |
+| 12 | Argument encoders, visible function tables, function handles, binary archives, dynamic libraries, `newLibraryWithSource:` (no MSL compiler) | CoreImage, RenderBox | open |
+| 13 | Parallel render encoders, indirect command buffers, counters, ray tracing, mesh shaders | few or none of the four | later |
+
+**Merging:** the driver changes of rows 3 to 5 need the helper of the same date (`pearOS-bsd/metal2vulkan`): an older helper refuses the new requests, `newDepthStencilStateWithDescriptor:` then answers nil.  Merge the two branches together.
+
+## Using the host GPU instead of lavapipe
+The helper asks the runtime for its default device, which prefers a discrete GPU, then integrated, virtual and CPU: it already takes a real GPU when a Vulkan driver shows one.
+
+**Real hardware.** Needed: the DRM driver of the GPU loaded (`i915kms` / `amdgpu` of `drm-61-kmod`) before `wsbsd_metal` starts, Mesa's ANV / RADV (in `mesa-dri`, already copied into the image), and the Vulkan loader (in the image).  **Not verified on any hardware**: that the drivers accept the helper's imports of shared memory and IOSurface memory as buffers (`VK_EXT_external_memory_host`), and the tests of this repository on ANV and RADV.
+
+**In QEMU.** virgl gives OpenGL only, so it cannot carry Metal.  The way is Venus (Vulkan over virtio-gpu), and all three parts are missing today:
+1. Host: QEMU 9.2 or later with `virtio-vga-gl,venus=on,blob=on,hostmem=...` and virglrenderer built with Venus (the development laptop has QEMU 8.2.2).
+2. Guest kernel: `pearOS-bsd/virtio` has no blob resources, no host-visible shared memory region and no `context_init` (its `PORTING.md`).
+3. Guest user space: Mesa's `virtio` Vulkan driver (`libvulkan_virtio.so`); FreeBSD 14.5's `mesa-dri` package does not ship it, so Mesa has to be built with `-Dvulkan-drivers=virtio` (not tried).
+
+A PCI passthrough of a second GPU is the other way (VFIO on the host, the hardware path in the guest); not tried.
+
+## Differences from the Mac that are known and kept
+* `newBufferWithBytesNoCopy:` with a pointer or length that is not whole pages answers nil; the Mac measured (a virtual GPU) answered a buffer.
+* Two no-copy buffers over the same pages at once are not supported: the second is refused (the Mac measured answered a buffer).
+* The Mac measured answers 0 to `currentAllocatedSize`; ours counts the bytes of the live buffers and textures.
