@@ -96,7 +96,7 @@ int main(int argc, char **argv)
 		[enc setVertexBytes:all length:sizeof all atIndex:0]; [enc setVertexBytes:green length:sizeof green atIndex:1];
 		[enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
 		/* the lower half, white times the blend colour, without the stencil test */
-		[enc setDepthStencilState:nil]; [enc setRenderPipelineState:blend]; [enc setBlendColorRed:0 green:0 blue:1 alpha:1];
+		[enc setDepthStencilState:[dev newDepthStencilStateWithDescriptor:[MTLDepthStencilDescriptor new]]]; [enc setRenderPipelineState:blend]; [enc setBlendColorRed:0 green:0 blue:1 alpha:1];
 		[enc setVertexBytes:low length:sizeof low atIndex:0]; [enc setVertexBytes:white length:sizeof white atIndex:1];
 		[enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
 		[enc endEncoding];
