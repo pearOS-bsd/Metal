@@ -18,6 +18,7 @@ typedef struct { uint32_t status, len; uint64_t seq; } pmw_rep;	/* reply: status
 enum pmw_op {
 	PMW_HELLO = 1,		/* u32 version -> u32 version, u64 registry id, u32 flags, name (NUL-terminated) */
 	PMW_RELEASE = 2,	/* u64 handle -> nothing */
+	PMW_LIMITS = 3,		/* nothing -> u64 maxBufferLength of the helper's Vulkan device */
 	PMW_BUFFER_NEW = 10,	/* u64 length, u64 options (MTLResourceOptions), shm name (NUL-terminated, empty: private memory) -> u64 handle, u64 gpu address */
 	PMW_TEXTURE_NEW = 11,	/* pmw_texture_desc, shm name (empty: the helper owns the memory) -> u64 handle */
 	PMW_TEXTURE_REPLACE = 12, /* u64 tex, pmw_region, u32 level, u32 slice, u64 bytesPerRow, u64 bytesPerImage, the bytes -> nothing */
@@ -31,6 +32,7 @@ enum pmw_op {
 	PMW_COMPUTE_PSO_NEW = 30, /* u64 function -> u64 handle, u32 maxTotalThreadsPerThreadgroup, u32 threadExecutionWidth, u32 static threadgroup memory */
 	PMW_RENDER_PSO_NEW = 31,  /* pmw_render_desc [, u32 n, n x {u32 attribute, MTLVertexFormat, offset, buffer}, u32 m, m x {u32 buffer, stride, MTLVertexStepFunction, step rate}] -> u64 handle */
 	PMW_SAMPLER_NEW = 32,	/* pmw_sampler_desc -> u64 handle */
+	PMW_DEPTH_STENCIL_NEW = 33, /* pmw_depth_stencil_desc -> u64 handle */
 	PMW_COMMIT = 40,	/* u64 queue id (the driver's), the command list (pmw_cmd records) -> u64 submission id */
 	PMW_WAIT = 41,		/* u64 submission id -> u32 MTLCommandBufferStatus, error text */
 };
@@ -59,6 +61,15 @@ enum pmw_cmd_code {
 	PMWC_COPY_BUF_TEX = 42,	/* u64 buf, u64 offset, u64 bytesPerRow, u64 bytesPerImage, u64 size w h d, u64 tex, u64 slice, u64 level, u64 origin x y z */
 	PMWC_COPY_TEX_BUF = 43,	/* u64 tex, u64 slice, u64 level, u64 origin x y z, u64 size w h d, u64 buf, u64 offset, u64 bytesPerRow, u64 bytesPerImage */
 	PMWC_SET_CULL = 35,	/* u32 MTLCullMode, u32 MTLWinding */
+	PMWC_SET_DEPTH_STENCIL = 36, /* u64 depth stencil state (0: nil, Metal's default) */
+	PMWC_SET_STENCIL_REF = 37, /* u32 front, u32 back */
+	PMWC_SET_BLEND_COLOR = 38, /* 4 floats: red, green, blue, alpha */
+	PMWC_SET_FILL_MODE = 39,  /* u32 MTLTriangleFillMode */
+	PMWC_COPY_TEX_TEX = 44,	/* u64 src, slice, level, origin x y z, size w h d, u64 dst, slice, level, origin x y z */
+	PMWC_SET_DEPTH_BIAS = 45, /* 3 floats: bias, slope scale, clamp */
+	PMWC_SET_DEPTH_CLIP = 46, /* u32 MTLDepthClipMode */
+	PMWC_COPY_TEXTURE = 47,	/* u64 src, u64 dst: every slice and level the two share */
+	PMWC_GEN_MIPMAPS = 48,	/* u64 texture */
 };
 
 /* PMWC_RENDER_BEGIN: the attachments of the pass */
@@ -70,6 +81,9 @@ typedef struct { uint64_t vertex_fn, fragment_fn; uint32_t samples, depth_format
 /* PMW_SAMPLER_NEW */
 typedef struct { uint32_t min, mag, mip, s, t, r, border, normalized, compare, max_aniso; float lod_min, lod_max; } pmw_sampler_desc;
 
+/* PMW_DEPTH_STENCIL_NEW: MTLDepthStencilDescriptor; the values are Metal's (MTLCompareFunction, MTLStencilOperation) */
+typedef struct { uint32_t compare, stencil_fail, depth_fail, pass, read_mask, write_mask; } pmw_stencil;
+typedef struct { uint32_t depth_compare, depth_write; pmw_stencil front, back; } pmw_depth_stencil_desc;
 typedef struct { uint64_t x, y, z, w, h, d; } pmw_region;
 /* PMW_TEXTURE_IOSURFACE: the surface (IOSurfaceGetID), the plane, its offset from the surface's base and its bytesPerRow, whether the surface has planes */
 typedef struct { uint32_t surface, plane; uint64_t offset, bytes_per_row; uint32_t planar, pad; } pmw_iosurface_plane;

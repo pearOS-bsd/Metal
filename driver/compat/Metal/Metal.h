@@ -49,6 +49,7 @@ typedef struct { NSUInteger x, y, width, height; } MTLScissorRect;
 typedef struct { double red, green, blue, alpha; } MTLClearColor;
 typedef struct { uint64_t _impl; } MTLResourceID;
 static inline MTLSize MTLSizeMake(NSUInteger w, NSUInteger h, NSUInteger d) { MTLSize s = { w, h, d }; return s; }
+static inline MTLOrigin MTLOriginMake(NSUInteger x, NSUInteger y, NSUInteger z) { MTLOrigin o = { x, y, z }; return o; }
 
 extern NSString *const MTLLibraryErrorDomain;
 extern NSString *const MTLCommandBufferErrorDomain;
@@ -127,7 +128,15 @@ typedef void (^MTLNewComputePipelineStateCompletionHandler)(id<MTLComputePipelin
 @property(readonly) MTLRenderPassColorAttachmentDescriptorArray *colorAttachments; @property(copy) MTLRenderPassDepthAttachmentDescriptor *depthAttachment;
 @property(copy) MTLRenderPassStencilAttachmentDescriptor *stencilAttachment;
 @end
-@interface MTLDepthStencilDescriptor : NSObject <NSCopying> @end
+@interface MTLStencilDescriptor : NSObject <NSCopying>
+@property NSUInteger stencilCompareFunction, stencilFailureOperation, depthFailureOperation, depthStencilPassOperation;
+@property uint32_t readMask, writeMask;
+@end
+@interface MTLDepthStencilDescriptor : NSObject <NSCopying>
+@property NSUInteger depthCompareFunction;
+@property(getter=isDepthWriteEnabled) BOOL depthWriteEnabled;
+@property(copy) MTLStencilDescriptor *frontFaceStencil, *backFaceStencil;
+@end
 @interface MTLCommandBufferDescriptor : NSObject <NSCopying> @end
 @interface MTLComputePassDescriptor : NSObject <NSCopying> @end
 @interface MTLBlitPassDescriptor : NSObject <NSCopying> @end

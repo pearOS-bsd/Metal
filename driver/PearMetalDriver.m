@@ -113,14 +113,48 @@ static size_t pear_bytes_per_pixel(MTLPixelFormat f)
 	}
 }
 
+/* bytes of the buffers and textures of this process that are alive: -[MTLDevice currentAllocatedSize] */
+static volatile long pear_allocated;
+
+/* the pages of the live no-copy buffers: a second remap over them would pull the memory from under the first */
+static pthread_mutex_t pear_ranges_mx = PTHREAD_MUTEX_INITIALIZER;
+static struct { uintptr_t at; size_t len; } pear_ranges[1024];
+static int pear_range_take(void *at, size_t len)
+{
+	int free_slot = -1; uintptr_t a = (uintptr_t)at;
+	pthread_mutex_lock(&pear_ranges_mx);
+	for (int i = 0; i < 1024; i++) {
+		if (!pear_ranges[i].len) { if (free_slot < 0) free_slot = i; }
+		else if (a < pear_ranges[i].at + pear_ranges[i].len && pear_ranges[i].at < a + len) { pthread_mutex_unlock(&pear_ranges_mx); return 0; }
+	}
+	if (free_slot >= 0) { pear_ranges[free_slot].at = a; pear_ranges[free_slot].len = len; }
+	pthread_mutex_unlock(&pear_ranges_mx);
+	return free_slot >= 0;
+}
+static void pear_range_drop(void *at)
+{
+	pthread_mutex_lock(&pear_ranges_mx);
+	for (int i = 0; i < 1024; i++) if (pear_ranges[i].len && pear_ranges[i].at == (uintptr_t)at) pear_ranges[i].len = 0;
+	pthread_mutex_unlock(&pear_ranges_mx);
+}
+
+/* a fresh name for a shared memory object */
+static void pear_shm_name(char *name, size_t n) { static int k; snprintf(name, n, "/pearmtl.%d.%d", getpid(), __sync_add_and_fetch(&k, 1)); }
+
 @interface PearMTLBuffer : NSObject <MTLBuffer>
-{ @public id<MTLDevice> _device; NSString *_label; void *_mem; NSUInteger _length; MTLResourceOptions _options; BOOL _owned; void (^_dealloc)(void *, NSUInteger); uint64_t _h, _gpu; size_t _maplen; }
+{ @public id<MTLDevice> _device; NSString *_label; void *_mem; NSUInteger _length; MTLResourceOptions _options; BOOL _owned; void (^_dealloc)(void *, NSUInteger); uint64_t _h, _gpu; size_t _maplen, _remapped, _counted; }
 @end
 
 @implementation PearMTLBuffer
 - (void)dealloc
 {
+	if (_counted) __sync_fetch_and_sub(&pear_allocated, (long)_counted);
 	pmw_release(_h);
+	if (_remapped) {
+		void *copy = malloc(_remapped);
+		if (copy) { memcpy(copy, _mem, _remapped); if (mmap(_mem, _remapped, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == _mem) memcpy(_mem, copy, _remapped); free(copy); }
+		pear_range_drop(_mem);
+	}
 	if (_dealloc) _dealloc(_mem, _length); else if (_maplen) munmap(_mem, _maplen); else if (_owned) free(_mem);
 	[_dealloc release]; [_label release]; [super dealloc];
 }
@@ -147,7 +181,7 @@ static size_t pear_bytes_per_pixel(MTLPixelFormat f)
 @end
 
 @interface PearMTLTexture : NSObject <MTLTexture>
-{ @public id<MTLDevice> _device; NSString *_label; void *_mem; size_t _size; MTLTextureDescriptor *_desc; uint64_t _h; IOSurfaceRef _surface; NSUInteger _plane; }
+{ @public id<MTLDevice> _device; NSString *_label; void *_mem; size_t _size; MTLTextureDescriptor *_desc; uint64_t _h; IOSurfaceRef _surface; NSUInteger _plane; size_t _counted; }
 @end
 
 @implementation PearMTLBuffer (PearTextureOver)
@@ -173,7 +207,7 @@ static size_t pear_bytes_per_pixel(MTLPixelFormat f)
 	PearMTLTexture *t = [[PearMTLTexture alloc] init]; t->_device = _device; t->_desc = [_desc copy]; t->_desc.pixelFormat = f; t->_h = pmw_u64(a, 0); t->_size = _size;
 	return t;
 }
-- (void)dealloc { pmw_release(_h); free(_mem); if (_surface) CFRelease(_surface); [_desc release]; [_label release]; [super dealloc]; }
+- (void)dealloc { if (_counted) __sync_fetch_and_sub(&pear_allocated, (long)_counted); pmw_release(_h); free(_mem); if (_surface) CFRelease(_surface); [_desc release]; [_label release]; [super dealloc]; }
 - (id<MTLDevice>)device { return _device; }
 - (NSString *)label { return _label; }
 - (void)setLabel:(NSString *)l { [_label release]; _label = [l copy]; }
@@ -334,7 +368,7 @@ static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n)
 @end
 
 @interface PearMTLComputeCommandEncoder : NSObject <MTLComputeCommandEncoder>
-{ @public PearMTLCommandBuffer *_cb; NSString *_label; }
+{ @public PearMTLCommandBuffer *_cb; NSString *_label; id<MTLBuffer> _bound[31]; }
 @end
 @implementation PearMTLComputeCommandEncoder
 - (void)dealloc { [_label release]; [super dealloc]; }
@@ -343,8 +377,8 @@ static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n)
 - (void)setLabel:(NSString *)l { [_label release]; _label = [l copy]; }
 - (MTLDispatchType)dispatchType { return MTLDispatchTypeSerial; }
 - (void)setComputePipelineState:(id<MTLComputePipelineState>)p { [_cb pear_keep:p]; uint64_t h = ((PearMTLComputePipelineState *)p)->_h; pmw_rec(_cb->_list, PMWC_SET_COMPUTE_PSO, &h, 8); }
-- (void)setBuffer:(id<MTLBuffer>)b offset:(NSUInteger)off atIndex:(NSUInteger)i { [_cb pear_keep:b]; struct { uint32_t st, idx; uint64_t h, off; } a = { 0, (uint32_t)i, b ? ((PearMTLBuffer *)b)->_h : 0, off }; pmw_rec(_cb->_list, PMWC_SET_BUFFER, &a, sizeof a); }
-- (void)setBufferOffset:(NSUInteger)off atIndex:(NSUInteger)i { trace("compute setBufferOffset (not kept)", NULL); }
+- (void)setBuffer:(id<MTLBuffer>)b offset:(NSUInteger)off atIndex:(NSUInteger)i { if (i < 31) _bound[i] = b; [_cb pear_keep:b]; struct { uint32_t st, idx; uint64_t h, off; } a = { 0, (uint32_t)i, b ? ((PearMTLBuffer *)b)->_h : 0, off }; pmw_rec(_cb->_list, PMWC_SET_BUFFER, &a, sizeof a); }
+- (void)setBufferOffset:(NSUInteger)off atIndex:(NSUInteger)i { if (i < 31 && _bound[i]) [self setBuffer:_bound[i] offset:off atIndex:i]; }
 - (void)setBuffers:(const id<MTLBuffer> *)bs offsets:(const NSUInteger *)offs withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self setBuffer:bs[k] offset:offs[k] atIndex:r.location + k]; }
 - (void)setBytes:(const void *)bytes length:(NSUInteger)n atIndex:(NSUInteger)i { NSMutableData *a = [NSMutableData dataWithLength:8]; uint32_t *w = a.mutableBytes; w[0] = 0; w[1] = (uint32_t)i; [a appendBytes:bytes length:n]; pmw_rec(_cb->_list, PMWC_SET_BYTES, a.bytes, a.length); }
 - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i { uint32_t a[2] = { (uint32_t)i, (uint32_t)n }; pmw_rec(_cb->_list, PMWC_SET_TG_MEMORY, a, 8); }
@@ -377,6 +411,17 @@ static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n)
 { [_cb pear_keep:b]; [_cb pear_keep:t]; uint64_t a[14] = { ((PearMTLBuffer *)b)->_h, off, bpr, bpi, sz.width, sz.height, sz.depth, ((PearMTLTexture *)t)->_h, sl, lv, o.x, o.y, o.z }; pmw_rec(_cb->_list, PMWC_COPY_BUF_TEX, a, 13 * 8); }
 - (void)copyFromTexture:(id<MTLTexture>)t sourceSlice:(NSUInteger)sl sourceLevel:(NSUInteger)lv sourceOrigin:(MTLOrigin)o sourceSize:(MTLSize)sz toBuffer:(id<MTLBuffer>)b destinationOffset:(NSUInteger)off destinationBytesPerRow:(NSUInteger)bpr destinationBytesPerImage:(NSUInteger)bpi
 { [_cb pear_keep:b]; [_cb pear_keep:t]; uint64_t a[13] = { ((PearMTLTexture *)t)->_h, sl, lv, o.x, o.y, o.z, sz.width, sz.height, sz.depth, ((PearMTLBuffer *)b)->_h, off, bpr, bpi }; pmw_rec(_cb->_list, PMWC_COPY_TEX_BUF, a, sizeof a); }
+- (void)copyFromTexture:(id<MTLTexture>)t sourceSlice:(NSUInteger)sl sourceLevel:(NSUInteger)lv sourceOrigin:(MTLOrigin)o sourceSize:(MTLSize)sz toTexture:(id<MTLTexture>)d destinationSlice:(NSUInteger)dsl destinationLevel:(NSUInteger)dlv destinationOrigin:(MTLOrigin)dp
+{ [_cb pear_keep:t]; [_cb pear_keep:d]; uint64_t a[15] = { ((PearMTLTexture *)t)->_h, sl, lv, o.x, o.y, o.z, sz.width, sz.height, sz.depth, ((PearMTLTexture *)d)->_h, dsl, dlv, dp.x, dp.y, dp.z }; pmw_rec(_cb->_list, PMWC_COPY_TEX_TEX, a, sizeof a); }
+- (void)copyFromTexture:(id<MTLTexture>)t sourceSlice:(NSUInteger)sl sourceLevel:(NSUInteger)lv toTexture:(id<MTLTexture>)d destinationSlice:(NSUInteger)dsl destinationLevel:(NSUInteger)dlv sliceCount:(NSUInteger)ns levelCount:(NSUInteger)nl
+{
+	for (NSUInteger l = 0; l < nl; l++) for (NSUInteger k = 0; k < ns; k++) {
+		MTLTextureDescriptor *td = ((PearMTLTexture *)t)->_desc; NSUInteger w = td.width >> (lv + l), h = td.height >> (lv + l), z = td.depth >> (lv + l);
+		[self copyFromTexture:t sourceSlice:sl + k sourceLevel:lv + l sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w ? w : 1, h ? h : 1, z ? z : 1) toTexture:d destinationSlice:dsl + k destinationLevel:dlv + l destinationOrigin:MTLOriginMake(0, 0, 0)];
+	}
+}
+- (void)copyFromTexture:(id<MTLTexture>)t toTexture:(id<MTLTexture>)d { [_cb pear_keep:t]; [_cb pear_keep:d]; uint64_t a[2] = { ((PearMTLTexture *)t)->_h, ((PearMTLTexture *)d)->_h }; pmw_rec(_cb->_list, PMWC_COPY_TEXTURE, a, sizeof a); }
+- (void)generateMipmapsForTexture:(id<MTLTexture>)t { [_cb pear_keep:t]; uint64_t h = ((PearMTLTexture *)t)->_h; pmw_rec(_cb->_list, PMWC_GEN_MIPMAPS, &h, 8); }
 - (void)synchronizeResource:(id<MTLResource>)r {}
 - (void)synchronizeTexture:(id<MTLTexture>)t slice:(NSUInteger)s level:(NSUInteger)l {}
 - (void)updateFence:(id<MTLFence>)f {}
@@ -413,14 +458,21 @@ static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n)
 @end
 
 @interface PearMTLDepthStencilState : NSObject <MTLDepthStencilState>
-{ @public id<MTLDevice> _device; NSString *_label; }
+{ @public id<MTLDevice> _device; NSString *_label; uint64_t _h; }
 @end
 @implementation PearMTLDepthStencilState
-- (void)dealloc { [_label release]; [super dealloc]; }
+- (void)dealloc { pmw_release(_h); [_label release]; [super dealloc]; }
 - (id<MTLDevice>)device { return _device; }
 - (NSString *)label { return _label; }
-- (MTLResourceID)gpuResourceID { MTLResourceID r; r._impl = 0; return r; }
+- (MTLResourceID)gpuResourceID { MTLResourceID r; r._impl = _h; return r; }
 @end
+
+/* a face's stencil settings; nil: Metal's defaults (always, keep, every mask bit) */
+static pmw_stencil pear_stencil(MTLStencilDescriptor *x)
+{
+	if (!x) return (pmw_stencil){ 7 /* MTLCompareFunctionAlways */, 0, 0, 0, 0xffffffffu, 0xffffffffu };
+	return (pmw_stencil){ (uint32_t)x.stencilCompareFunction, (uint32_t)x.stencilFailureOperation, (uint32_t)x.depthFailureOperation, (uint32_t)x.depthStencilPassOperation, x.readMask, x.writeMask };
+}
 
 @interface PearMTLRenderCommandEncoder : NSObject <MTLRenderCommandEncoder>
 { @public PearMTLCommandBuffer *_cb; NSString *_label; MTLCullMode _cull; MTLWinding _wind; id<MTLBuffer> _bound[3][32]; }
@@ -454,12 +506,13 @@ static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n)
 - (void)setScissorRect:(MTLScissorRect)r { uint64_t a[4] = { r.x, r.y, r.width, r.height }; pmw_rec(_cb->_list, PMWC_SET_SCISSOR, a, sizeof a); }
 - (void)setCullMode:(MTLCullMode)m { _cull = m; uint32_t a[2] = { (uint32_t)_cull, (uint32_t)_wind }; pmw_rec(_cb->_list, PMWC_SET_CULL, a, 8); }
 - (void)setFrontFacingWinding:(MTLWinding)w { _wind = w; uint32_t a[2] = { (uint32_t)_cull, (uint32_t)_wind }; pmw_rec(_cb->_list, PMWC_SET_CULL, a, 8); }
-- (void)setTriangleFillMode:(MTLTriangleFillMode)m {}
-- (void)setDepthStencilState:(id<MTLDepthStencilState>)s {}
-- (void)setStencilReferenceValue:(uint32_t)v {}
-- (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a {}
-- (void)setDepthBias:(float)b slopeScale:(float)s clamp:(float)c {}
-- (void)setDepthClipMode:(MTLDepthClipMode)m {}
+- (void)setTriangleFillMode:(MTLTriangleFillMode)m { uint32_t a = (uint32_t)m; pmw_rec(_cb->_list, PMWC_SET_FILL_MODE, &a, 4); }
+- (void)setDepthStencilState:(id<MTLDepthStencilState>)s { [_cb pear_keep:s]; uint64_t h = s ? ((PearMTLDepthStencilState *)s)->_h : 0; pmw_rec(_cb->_list, PMWC_SET_DEPTH_STENCIL, &h, 8); }
+- (void)setStencilReferenceValue:(uint32_t)v { [self setStencilFrontReferenceValue:v backReferenceValue:v]; }
+- (void)setStencilFrontReferenceValue:(uint32_t)f backReferenceValue:(uint32_t)b { uint32_t a[2] = { f, b }; pmw_rec(_cb->_list, PMWC_SET_STENCIL_REF, a, 8); }
+- (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)x { float a[4] = { r, g, b, x }; pmw_rec(_cb->_list, PMWC_SET_BLEND_COLOR, a, 16); }
+- (void)setDepthBias:(float)b slopeScale:(float)s clamp:(float)c { float a[3] = { b, s, c }; pmw_rec(_cb->_list, PMWC_SET_DEPTH_BIAS, a, 12); }
+- (void)setDepthClipMode:(MTLDepthClipMode)m { uint32_t a = (uint32_t)m; pmw_rec(_cb->_list, PMWC_SET_DEPTH_CLIP, &a, 4); }
 - (void)setVisibilityResultMode:(MTLVisibilityResultMode)m offset:(NSUInteger)o {}
 - (void)drawPrimitives:(MTLPrimitiveType)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)ic baseInstance:(NSUInteger)bi { struct { uint32_t p, pad; uint64_t s, n, ic, bi; } a = { (uint32_t)p, 0, s, n, ic, bi }; pmw_rec(_cb->_list, PMWC_DRAW, &a, sizeof a); }
 - (void)drawPrimitives:(MTLPrimitiveType)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)ic { [self drawPrimitives:p vertexStart:s vertexCount:n instanceCount:ic baseInstance:0]; }
@@ -491,6 +544,21 @@ static dispatch_queue_t pear_completion_queue(void)
 	static dispatch_queue_t q; static dispatch_once_t once;
 	dispatch_once(&once, ^{ q = dispatch_queue_create("com.pearos.metal.completion", DISPATCH_QUEUE_SERIAL); });
 	return q;
+}
+
+/* PEAR_METAL_DUMP=DIR: a diagnostic: when a command buffer finishes, every IOSurface it referred to is written to DIR/surface-ID-WxH-fmtF-bprB.raw (the raw bytes of the
+ * surface), so that what the GPU drew can be looked at without the window server */
+static void pear_dump_surfaces(NSArray *used)
+{
+	const char *dir = getenv("PEAR_METAL_DUMP");
+	if (!dir) return;
+	for (id o in used) {
+		if (![o isKindOfClass:[PearMTLTexture class]] || !((PearMTLTexture *)o)->_surface) continue;
+		PearMTLTexture *t = o; size_t bpr = IOSurfaceGetBytesPerRow(t->_surface); char path[1024];
+		snprintf(path, sizeof path, "%s/surface-%u-%lux%lu-fmt%lu-bpr%zu.raw", dir, IOSurfaceGetID(t->_surface), (unsigned long)t->_desc.width, (unsigned long)t->_desc.height, (unsigned long)t->_desc.pixelFormat, bpr);
+		int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (fd >= 0) { write(fd, IOSurfaceGetBaseAddress(t->_surface), bpr * t->_desc.height); close(fd); }
+	}
 }
 
 @implementation PearMTLCommandBuffer
@@ -543,6 +611,7 @@ static dispatch_queue_t pear_completion_queue(void)
 	pthread_mutex_lock(&_mx); _status = st; _error = [err retain]; pthread_cond_broadcast(&_cv); pthread_mutex_unlock(&_mx);
 	for (MTLCommandBufferHandler h in _completed) h(self);
 	__sync_fetch_and_add(&cbt_finish, 1);
+	pear_dump_surfaces(_keep);
 	[_keep removeAllObjects];
 	[self release];				/* the reference that commit took */
 }
@@ -569,6 +638,9 @@ static dispatch_queue_t pear_completion_queue(void)
 	});
 }
 - (void)waitUntilScheduled {}
+/* MTLCommandBufferSPI, sent by RenderBox and QuartzCore: the caller goes on once the work is with the GPU.  -commit returns only when the helper has
+ * answered PMW_COMMIT (the work is in the Vulkan queue), so both are the same here */
+- (void)commitAndWaitUntilSubmitted { [self commit]; }
 - (void)waitUntilCompleted { pthread_mutex_lock(&_mx); while (_status < MTLCommandBufferStatusCompleted) pthread_cond_wait(&_cv, &_mx); pthread_mutex_unlock(&_mx); }
 /* the drawable is presented when the GPU is done with the command buffer: on the Mac the present is scheduled and the display waits for the GPU's
  * writes through the drawable's fences; here nothing tells the window server when the helper's work ends, so the present waits for completion */
@@ -607,34 +679,60 @@ static BOOL pear_survey_resolve(id cls, SEL _cmd, SEL sel)
 	return YES;
 }
 
+@interface PearMTLDevice (PearBuffers)
+- (void)pear_adopt:(PearMTLBuffer *)buf shm:(const char *)name length:(size_t)maplen options:(MTLResourceOptions)o;
+@end
+
 @implementation PearMTLDevice
 
 - (id<MTLBuffer>)pear_makeBufferLength:(NSUInteger)len options:(MTLResourceOptions)o bytes:(const void *)b
 {
 	/* POSIX shared memory that the Vulkan helper maps and adopts: -contents is the memory the GPU uses (pages: what a no-copy Vulkan import wants) */
-	static int n;
 	PearMTLBuffer *buf = [[PearMTLBuffer alloc] init];
 	size_t pg = (size_t)getpagesize(), maplen = ((len ? len : 1) + pg - 1) / pg * pg;
-	char name[64]; snprintf(name, sizeof name, "/pearmtl.%d.%d", getpid(), __sync_add_and_fetch(&n, 1));
+	char name[64]; pear_shm_name(name, sizeof name);
 	buf->_device = self; buf->_length = len; buf->_options = o;
 	int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
 	if (fd >= 0 && ftruncate(fd, (off_t)maplen) == 0) { buf->_mem = mmap(NULL, maplen, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0); if (buf->_mem == MAP_FAILED) buf->_mem = NULL; else buf->_maplen = maplen; }
 	if (fd >= 0) close(fd);
 	if (!buf->_mem) { shm_unlink(name); buf->_mem = calloc(1, maplen); buf->_owned = YES; name[0] = 0; }
 	if (b && len) memcpy(buf->_mem, b, len);
+	[self pear_adopt:buf shm:name length:maplen options:o];
+	return buf;
+}
+/* the helper's buffer over the shared memory `name` (empty: none, the helper makes private memory); the name is removed once both sides have it mapped */
+- (void)pear_adopt:(PearMTLBuffer *)buf shm:(const char *)name length:(size_t)maplen options:(MTLResourceOptions)o
+{
 	NSMutableData *q = [NSMutableData data]; uint64_t l64 = maplen, o64 = o; [q appendBytes:&l64 length:8]; [q appendBytes:&o64 length:8]; [q appendBytes:name length:strlen(name) + 1];
 	NSData *a = nil;
 	if (pmw_send(PMW_BUFFER_NEW, q.bytes, q.length, &a, nil) == 0) { buf->_h = pmw_u64(a, 0); buf->_gpu = pmw_u64(a, 8); }
-	if (name[0]) shm_unlink(name);		/* both sides have it mapped: the name is not needed any more */
-	return buf;
+	buf->_counted = maplen; __sync_fetch_and_add(&pear_allocated, (long)maplen);
+	if (name[0]) shm_unlink(name);
 }
 - (id<MTLBuffer>)newBufferWithLength:(NSUInteger)len options:(MTLResourceOptions)o { trace("newBufferWithLength", NULL); return [self pear_makeBufferLength:len options:o bytes:NULL]; }
 - (id<MTLBuffer>)newBufferWithBytes:(const void *)b length:(NSUInteger)len options:(MTLResourceOptions)o { trace("newBufferWithBytes", NULL); return [self pear_makeBufferLength:len options:o bytes:b]; }
+/* memory the caller owns.  The helper is another process: it can only see shared memory.  So the caller's pages are turned into pages of a shared memory
+ * object at the same address (copy, then mmap MAP_FIXED over them): -contents stays the caller's pointer and both sides see every write.  When the buffer
+ * dies the pages become private again (copy back) before the deallocator gets them.  As on the Mac, the pointer and the length must be whole pages. */
 - (id<MTLBuffer>)newBufferWithBytesNoCopy:(void *)b length:(NSUInteger)len options:(MTLResourceOptions)o deallocator:(void (^)(void *, NSUInteger))d
 {
-	PearMTLBuffer *buf = [[PearMTLBuffer alloc] init];
-	buf->_device = self; buf->_length = len; buf->_options = o; buf->_mem = b; buf->_dealloc = [d copy];
+	size_t pg = (size_t)getpagesize();
 	trace("newBufferWithBytesNoCopy", NULL);
+	if (!b || !len || ((uintptr_t)b % pg) || (len % pg)) { say("PearMetalDriver: newBufferWithBytesNoCopy: the memory is not whole pages: nil\n"); return nil; }
+	if (!pear_range_take(b, len)) { say("PearMetalDriver: newBufferWithBytesNoCopy: the pages already belong to a buffer: nil\n"); return nil; }
+	char name[64]; pear_shm_name(name, sizeof name);
+	int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+	if (fd < 0) { pear_range_drop(b); return nil; }
+	void *tmp = MAP_FAILED;
+	if (ftruncate(fd, (off_t)len) == 0) tmp = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (tmp == MAP_FAILED) { close(fd); shm_unlink(name); pear_range_drop(b); return nil; }
+	memcpy(tmp, b, len); munmap(tmp, len);
+	void *m = mmap(b, len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
+	close(fd);
+	if (m != b) { shm_unlink(name); pear_range_drop(b); say("PearMetalDriver: newBufferWithBytesNoCopy: the pages could not be remapped: nil\n"); return nil; }
+	PearMTLBuffer *buf = [[PearMTLBuffer alloc] init];
+	buf->_device = self; buf->_length = len; buf->_options = o; buf->_mem = b; buf->_dealloc = [d copy]; buf->_remapped = len;
+	[self pear_adopt:buf shm:name length:len options:o];
 	return buf;
 }
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d
@@ -649,6 +747,7 @@ static BOOL pear_survey_resolve(id cls, SEL _cmd, SEL sel)
 	NSMutableData *q = [NSMutableData dataWithBytes:&td length:sizeof td]; [q appendBytes:"" length:1];
 	NSData *a = nil;
 	if (pmw_send(PMW_TEXTURE_NEW, q.bytes, q.length, &a, nil) == 0) t->_h = pmw_u64(a, 0); else t->_mem = calloc(1, total ? total : 1);	/* no helper: host memory, as before */
+	t->_counted = total; __sync_fetch_and_add(&pear_allocated, (long)total);
 	return t;
 }
 /* a texture over an IOSurface (CAMetalLayer's drawables, CoreAnimation, CoreImage, the window server's buffers): the helper maps the surface's memory (/dev/iosurface), so what the GPU draws is in
@@ -734,8 +833,17 @@ static BOOL pear_survey_resolve(id cls, SEL _cmd, SEL sel)
 }
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedRenderPipelineReflection *)r error:(NSError **)e { if (r) *r = nil; return [self newRenderPipelineStateWithDescriptor:d error:e]; }
 - (void)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d completionHandler:(MTLNewRenderPipelineStateCompletionHandler)h { NSError *e = nil; id p = [self newRenderPipelineStateWithDescriptor:d error:&e]; h(p, e); [p release]; }
-- (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)d { trace("depth stencil state (not applied yet)", NULL); PearMTLDepthStencilState *s = [[PearMTLDepthStencilState alloc] init]; s->_device = self; return s; }
+- (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)d
+{
+	pmw_depth_stencil_desc dd = { (uint32_t)d.depthCompareFunction, d.isDepthWriteEnabled, pear_stencil(d.frontFaceStencil), pear_stencil(d.backFaceStencil) };
+	NSData *a = nil; if (pmw_send(PMW_DEPTH_STENCIL_NEW, &dd, sizeof dd, &a, nil) != 0) return nil;
+	PearMTLDepthStencilState *s = [[PearMTLDepthStencilState alloc] init]; s->_device = self; s->_h = pmw_u64(a, 0); return s;
+}
 - (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
+/* Apple's base class answers 0 (it has no accelerator to read it from); CoreImage and MetalKit size their buffers by it */
+- (NSUInteger)maxBufferLength { NSData *a = nil; return pmw_send(PMW_LIMITS, NULL, 0, &a, nil) == 0 ? (NSUInteger)pmw_u64(a, 0) : 0; }
+/* bytes of the buffers and textures that are alive (the base class reads the accelerator and crashes) */
+- (NSUInteger)currentAllocatedSize { return (NSUInteger)pear_allocated; }
 - (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(MTLPixelFormat)f { return 16; }	/* a texture made from a buffer (RenderBox asks): its bytes per row and offset are multiples of this (16 as on Apple GPUs) */
 - (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(MTLPixelFormat)f { return 16; }
 - (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1024, 1024, 64); }
