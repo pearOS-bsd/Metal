@@ -1,7 +1,7 @@
 /* pear-msl: the Metal Shading Language compiler of pearOS as a program.  Source on stdin, LLVM bitcode in AIR form on stdout, diagnostics on stderr ("program_source:LINE:COL: error: ...").
  * Exit status: 0 a module (stderr holds the warnings), 1 the program does not compile, 2 wrong use.
  *   pear-msl [--std MAJOR.MINOR] [--no-fast-math] [-D NAME[=VALUE]]... < program.metal > program.air
- * The compiler itself is upstream/reef-msl (BSD-3-Clause, Reion Wong; upstream/PROVENANCE.md).  It is a process of its own, as MTLCompilerService is on a Mac: clang is large, a
+ * The compiler itself is upstream/reef-msl (BSD-3-Clause, Reion Wong; PROVENANCE.md).  It is a process of its own, as MTLCompilerService is on a Mac: clang is large, a
  * source that crashes it takes nothing else with it, and pear-metal-helper (GPL-2.0) does not link LLVM (Apache-2.0).  pearOS code, BSD-2-Clause. */
 #include "msl.h"
 
