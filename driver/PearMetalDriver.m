@@ -539,10 +539,11 @@ static pmw_stencil pear_stencil(MTLStencilDescriptor *x)
 static volatile long cbt_commit, cbt_answer, cbt_finish, cbt_present;
 static void *cbt_thread(void *a) { (void)a; for (;;) { sleep(5); char b[200]; snprintf(b, sizeof b, "PearMetalDriver: command buffers committed %ld answered %ld finished %ld, drawables presented %ld\n", cbt_commit, cbt_answer, cbt_finish, cbt_present); say(b); } return NULL; }
 static void cbt_start(void) { static dispatch_once_t once; if (getenv("PEAR_METAL_CBTRACE")) dispatch_once(&once, ^{ pthread_t t; pthread_create(&t, NULL, cbt_thread, NULL); pthread_detach(t); }); }
+static char pear_completion_key;
 static dispatch_queue_t pear_completion_queue(void)
 {
 	static dispatch_queue_t q; static dispatch_once_t once;
-	dispatch_once(&once, ^{ q = dispatch_queue_create("com.pearos.metal.completion", DISPATCH_QUEUE_SERIAL); });
+	dispatch_once(&once, ^{ q = dispatch_queue_create("com.pearos.metal.completion", DISPATCH_QUEUE_SERIAL); dispatch_queue_set_specific(q, &pear_completion_key, q, NULL); });
 	return q;
 }
 
@@ -638,9 +639,19 @@ static void pear_dump_surfaces(NSArray *used)
 	});
 }
 - (void)waitUntilScheduled {}
-/* MTLCommandBufferSPI, sent by RenderBox and QuartzCore: the caller goes on once the work is with the GPU.  -commit returns only when the helper has
- * answered PMW_COMMIT (the work is in the Vulkan queue), so both are the same here */
-- (void)commitAndWaitUntilSubmitted { [self commit]; }
+/* MTLCommandBufferSPI, sent by RenderBox and QuartzCore: the caller goes on once the work is with the GPU, which -commit does.  But what follows on the Mac is
+ * that the caller hands an IOSurface it drew into to CoreAnimation, and the window server waits on the surface's fences before it reads it.  There are none
+ * here: the window server read RenderBox's surface half drawn.  So a command buffer that uses an IOSurface is waited for.  (Not on the completion queue,
+ * where the status that ends the wait is set.) */
+- (void)commitAndWaitUntilSubmitted
+{
+	BOOL surface = NO;
+	for (id o in _keep) if ([o isKindOfClass:[PearMTLTexture class]] && ((PearMTLTexture *)o)->_surface) surface = YES;
+	[self retain];		/* -commit's own reference goes when the handlers have run */
+	[self commit];
+	if (surface && !dispatch_get_specific(&pear_completion_key)) [self waitUntilCompleted];
+	[self release];
+}
 - (void)waitUntilCompleted { pthread_mutex_lock(&_mx); while (_status < MTLCommandBufferStatusCompleted) pthread_cond_wait(&_cv, &_mx); pthread_mutex_unlock(&_mx); }
 /* the drawable is presented when the GPU is done with the command buffer: on the Mac the present is scheduled and the display waits for the GPU's
  * writes through the drawable's fences; here nothing tells the window server when the helper's work ends, so the present waits for completion */
