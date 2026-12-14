@@ -32,7 +32,7 @@ After this round: MTLDevice 35 / 549 / 40, MTLCommandBuffer 31 / 0 / 61, MTLRend
 | SwiftUI `Canvas` + `drawingGroup` | nothing drawn | RenderBox commits with `commitAndWaitUntilSubmitted`, which answered 0: nothing was committed |
 | SwiftUI gradients with 3 or more stops (linear, radial, angular, elliptical) | black | `newBufferWithBytesNoCopy:` made a buffer the helper never saw |
 | SwiftUI, any of the above, **on screen** | text only; now `Canvas`, `drawingGroup` and the five gradients are on screen, at the same places as on the Mac | three server-side causes and one in the driver (row 6); the app's own layer tree was already identical to the Mac's, including the 0 x 0 surface layers |
-| Calculator | no window content; after the language data was added it stops with `SIGILL` in SwiftUICore (a Swift trap inside a `dispatch_once`) before drawing | not identified; it has made no Metal call that is missing up to that point.  **Open** |
+| Calculator | stopped with `SIGILL` in SwiftUICore before drawing | the lab VM, not Metal: `+[SFSCoreGlyphsBundle public]` answered nil and SwiftUI traps on it, because the SFSymbols framework there had no `Resources` link and no `Info.plist` for `NSBundle` (the image has both).  With them it runs: window, symbols, display.  Its button labels are blurred under the glass: window server compositing, open |
 
 RenderBox itself aborts at start when `RenderBox.framework/Resources/default.metallib` is absent (`load_library`); the lab VM lacked it (the image gets it from `macdeps`).
 
@@ -47,15 +47,26 @@ Order: what stops or corrupts what a real program draws, then what the four fram
 | 4 | Blit: texture to texture (three forms), `generateMipmapsForTexture:` | CoreImage, MetalKit, QuartzCore, RenderBox | done (mipmaps and the slice/level form: no test yet) |
 | 5 | `maxBufferLength` answered 0; `currentAllocatedSize` crashed | CoreImage, MetalKit | done |
 | 6 | Show what was rendered: (a) WindowServer read `set_colorspace` / `GradientLayer` with a wrong length (`unknown command 0x40`; WindowServer `fix/ca-cmd40`); (b) the surface arrives as a port that `carender-stub` did not resolve; (c) WindowServer did not paint a layer with bounds 0 x 0, which is what the Mac sends (`contentsGravity bottomLeft` + `contentsRect`); (d) the server read the surface before the GPU was done: `commitAndWaitUntilSubmitted` now waits when the buffer writes an IOSurface | every SwiftUI drawing | done, merged 2026-12-14 (WindowServer, `d`, this repository, `metal2vulkan` `pearos`); checked on the GPU VM with the GL compositor: `Canvas`, `drawingGroup` and the gradients as on the Mac |
-| 7 | Device queries answered by Apple's base class differ from a Mac (about 75): 63 of the inherited methods are referenced, for example `supportsArgumentBuffers`, `supportsInt64`, `supportsSIMDGroup`, `recommendedMaxWorkingSetSize` answer 0; `supportsPlacementSparse` crashes | CoreImage, QuartzCore, MetalKit | open; a feature must work before the query says yes |
-| 8 | `MTLHeap` (`newHeapWithDescriptor:`), `newTextureWithBytesNoCopy:` | QuartzCore, RenderBox | open |
-| 9 | `MTLEvent` / `MTLSharedEvent`, `encodeSignalEvent:value:`, `encodeWaitForEvent:value:`, `MTLFence` | QuartzCore, RenderBox | open |
-| 10 | Textures: `newTextureViewWithPixelFormat:textureType:levels:slices:` (+ swizzle, descriptor), `iosurface` of a buffer, `rotation`, `compressionType` | CoreImage, QuartzCore | open |
-| 11 | Compute: `setTexture:atIndex:`, `setSamplerState:atIndex:`, indirect dispatch; render `setFragmentTexture:...samplerState:...`, line width, tile shading | CoreImage, QuartzCore | open |
-| 12 | Argument encoders, visible function tables, function handles, binary archives, dynamic libraries, `newLibraryWithSource:` (no MSL compiler) | CoreImage, RenderBox | open |
+| 7 | Device queries answered by Apple's base class (some crashed) | CoreImage, QuartzCore, MetalKit | done for what a test runs: 64-bit integers, SIMD groups, argument buffers tier 2, resource heaps, indirect work, read-write textures, `recommendedMaxWorkingSetSize`, `sharedMemorySize`, `maxBufferLength`, `currentAllocatedSize`; no query crashes any more.  The others stay as the base class answers (mostly no): a feature must work before the query says yes |
+| 8 | `MTLHeap`, `newTextureWithBytesNoCopy:length:descriptor:deallocator:` | QuartzCore, RenderBox | done.  A heap accounts its size; every resource has memory of its own, so two placement resources laid over the same bytes on purpose do not share them.  The no-copy texture packs its rows (width x bytes per pixel, as measured); a width whose row is not a multiple of 16 bytes answers nil here, a texture on the Mac |
+| 9 | Events, shared events, fences | QuartzCore, RenderBox | done inside a process: CPU and GPU signal and wait, listeners, two queues (a command buffer is cut at its signals and waits).  Not across processes (`newSharedEventHandle`, mach ports: nil) |
+| 10 | Texture views, what Metal asks of any texture or buffer | CoreImage, QuartzCore | done: views of a type, levels, slices and swizzle, parent and buffer properties, resource ids.  Open: `newTextureViewWithDescriptor:`, shared texture handles |
+| 11 | Compute textures and samplers, indirect dispatch and draws, `useResource` / `useHeap`, line width | CoreImage, QuartzCore, RenderBox | done.  Open: tile shading and imageblocks (QuartzCore), visible function tables |
+| 12 | Argument encoders, visible function tables, function handles, binary archives, dynamic libraries, `newLibraryWithSource:` | CoreImage, RenderBox | argument encoders done (and argument buffers written by hand with `gpuAddress` / `gpuResourceID`); `newLibraryWithSource:` answers an error instead of waiting.  Open: the rest (see below) |
 | 13 | Parallel render encoders, indirect command buffers, counters, ray tracing, mesh shaders | few or none of the four | later |
 
 **Versions that belong together:** the driver changes of rows 3 to 5 need the helper of the same date (`pearOS-bsd/metal2vulkan`, branch `pearos`): an older helper refuses the new requests, `newDepthStencilStateWithDescriptor:` then answers nil.  Row 6 needs WindowServer and `d`'s `carender-stub` of the same date.
+
+## State of this round (branch `feature/metal-complete`, not merged)
+Rows 7 to 12 above are on this branch and on `metal2vulkan`'s branch of the same name; they need each other.  Checked on the lab VM (the seven test programs, the SwiftUI programs on screen) and on the runner's Apple Metal.  On the GPU VM e2e `s01` passes 15/15 with them and the Dock and window glass are intact, but **`s36` could not be passed**: 13, 13, 20 and 18 of 24 with this branch, 18 and 5 of 24 with `main`'s driver and helper in the same session setup, the misses being late or lost menu input.  The same `main` passed 24/24 earlier that day.  The Finder is a client of the helper, so an effect of this branch is not excluded: run `s36` on a freshly booted VM for both before merging.
+
+## Not done, and why
+* **Compiling Metal source (`newLibraryWithSource:`).**  The compiler is Apple's (in the dyld cache) and Metal reaches it through its compiler XPC service, which pearOS does not run.  Making that service run, or loading the compiler in process, has not been tried.  Programs that ship a `.metallib` are not affected.
+* **A real GPU.**  None is available to the VMs; see the next section.
+* **Visible / intersection function tables, function handles, binary archives, dynamic libraries, stitched libraries** (CoreImage, RenderBox reference them): each needs its own path through the helper.
+* **Tile shaders and imageblocks, parallel render encoders, indirect command buffers, counters and visibility results, residency sets, ray tracing, mesh shaders, tessellation, the `MTL4` types.**  The device answers no, or does not implement the call.
+* **Across processes:** shared event and shared texture handles.
+* **Nested argument encoders** (`newArgumentEncoderForBufferAtIndex:`).
 
 ## Using the host GPU instead of lavapipe
 The helper asks the runtime for its default device, which prefers a discrete GPU, then integrated, virtual and CPU: it already takes a real GPU when a Vulkan driver shows one.
@@ -73,4 +84,5 @@ A PCI passthrough of a second GPU is the other way (VFIO on the host, the hardwa
 * `newBufferWithBytesNoCopy:` with a pointer or length that is not whole pages answers nil; the Mac measured (a virtual GPU) answered a buffer.
 * `commitAndWaitUntilSubmitted` waits for completion when the command buffer uses an IOSurface (the Mac returns at submission and lets the display wait on the surface's fences; `MTLFence` / shared events are not implemented).  Not on the completion queue, where the wait could not end.
 * Two no-copy buffers over the same pages at once are not supported: the second is refused (the Mac measured answered a buffer).
+* The Mac VM's virtual GPU refuses shared-storage heaps and answers nil for the no-copy texture; Apple's Metal on a GitHub runner makes it.
 * The Mac measured answers 0 to `currentAllocatedSize`; ours counts the bytes of the live buffers and textures.

@@ -24,9 +24,12 @@ Mac program -> Metal.framework (Apple) -> PearMetalDriver (MTLDevice, MTLBuffer,
 | TEXTURE_IOSURFACE | pmw_texture_desc, pmw_iosurface_plane (surface id, plane, offset, bytesPerRow, planar) | u64 handle |
 | DEPTH_STENCIL_NEW | pmw_depth_stencil_desc | u64 handle |
 | LIMITS | - | u64 maxBufferLength of the Vulkan device |
+| TEXTURE_VIEW_FULL | texture, format, type, swizzle, levels, slices | u64 handle, u64 resource id |
+| ARGENC_NEW / ARGENC_ARGS | function and buffer index / descriptors | u64 handle, u64 encodedLength, u64 alignment |
+| ARGENC_SET | encoder, argument buffer, offset, what, index, object | - (a constant: its offset) |
 | RELEASE | u64 handle | - |
 
-The command list of a commit is a sequence of records (`u16 code, u16 size, arguments`): encoder begin / end, set pipeline / buffer / bytes / threadgroup memory, dispatches, buffer copies and fills render pass, textures, samplers, pipelines, draws, render state (depth/stencil state, stencil reference, blend colour, fill mode, depth bias and clip), texture copies and mipmap generation.  `pmw.h` lists every record.  A helper that does not know a record answers an error, so the driver and the helper are built and shipped together.
+The command list of a commit is a sequence of records (`u16 code, u16 size, arguments`): encoder begin / end, set pipeline / buffer / bytes / threadgroup memory, dispatches, buffer copies and fills render pass, textures, samplers, pipelines, draws, render state (depth/stencil state, stencil reference, blend colour, fill mode, depth bias and clip), texture copies and mipmap generation, indirect dispatch and draws, line width, `useResource`.  Events and fences never reach the helper: the driver cuts a command buffer at its signals and waits and holds the later part back.  `pmw.h` lists every record.  A helper that does not know a record answers an error, so the driver and the helper are built and shipped together.
 
 ## Memory
 A buffer is POSIX shared memory: the driver `shm_open`s a fresh name, sizes it to whole pages, maps it (that mapping is `-contents`), sends the name, the helper maps the same object and adopts it with `new_buffer_with_bytes_no_copy` (Vulkan external host memory), then the driver unlinks the name.  CPU writes before a commit and GPU writes after a completed command buffer are therefore seen by both sides without a copy.  darwinator passes `shm_open` of a Mac program to FreeBSD's `shm_open2`, so both processes name the same object.

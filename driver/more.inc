@@ -137,12 +137,15 @@ static NSUInteger pear_texture_bytes(MTLTextureDescriptor *d)
 }
 - (MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)len options:(MTLResourceOptions)o { MTLSizeAndAlign r = { pear_align(len), PEAR_HEAP_ALIGN }; return r; }
 - (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)d { MTLSizeAndAlign r = { pear_align(pear_texture_bytes(d)), PEAR_HEAP_ALIGN }; return r; }
-/* MTLDevice SPI (QuartzCore and RenderBox reference it): a linear texture over the caller's pages.  It takes no bytes per row, and how Apple derives it is
- * not known; the Mac measured answered nil to the probe of tests/objects.m, and so does this.  Not implemented */
+/* MTLDevice SPI (QuartzCore and RenderBox reference it): a linear texture over the caller's pages, its rows packed tightly, width x bytes per pixel (measured
+ * with Apple's Metal on a GitHub macOS runner, tests/objects.m: 64 wide and 63 wide, over a buffer much longer than the picture).  Uncompressed formats.
+ * A width whose row is not a multiple of the linear alignment is refused by the helper: nil then, where the Mac measured made a texture */
 - (id<MTLTexture>)newTextureWithBytesNoCopy:(void *)p length:(NSUInteger)len descriptor:(MTLTextureDescriptor *)d deallocator:(void (^)(void *, NSUInteger))dealloc
 {
-	say("PearMetalDriver: newTextureWithBytesNoCopy:length:descriptor:deallocator: is not implemented (nil)\n");
-	return nil;
+	id<MTLBuffer> b = [self newBufferWithBytesNoCopy:p length:len options:d.resourceOptions deallocator:dealloc];
+	id<MTLTexture> t = [b newTextureWithDescriptor:d offset:0 bytesPerRow:d.width * pear_bytes_per_pixel(d.pixelFormat)];
+	[(id)b release];	/* the texture holds it, and with it the pages */
+	return t;
 }
 @end
 
