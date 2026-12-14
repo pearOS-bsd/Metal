@@ -862,7 +862,7 @@ static void pear_listener_hook(void);
 	head[2] = (uint32_t)macros.count;
 	NSMutableData *q = [NSMutableData dataWithBytes:head length:sizeof head];
 	for (NSString *name in macros) {
-		const char *m = [NSString stringWithFormat:@"%@=%@", name, [macros objectForKey:name]].UTF8String;
+		const char *m = [[NSString stringWithFormat:@"%@=%@", name, [macros objectForKey:name]] UTF8String];
 		[q appendBytes:m length:strlen(m) + 1];
 	}
 	[q appendData:[source dataUsingEncoding:NSUTF8StringEncoding]];
