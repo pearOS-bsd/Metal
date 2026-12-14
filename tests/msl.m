@@ -64,7 +64,7 @@ static NSString *const kernels =
  "    float x = in[i];\n"
  "    float4 v = float4(x, x + 1, x + 2, x + 3);\n"
  "    float3 n = normalize(float3(3, 0, 4));\n"
- "    out[i] = helper(x) + table[i & 3] * SCALE + dot(v, v.wzyx) + length(v.xy) + clamp(x, 1.0f, 2.0f) + sqrt(abs(x)) + floor(x / 3.0f) + n.x + n.z + mix(0.0f, x, 0.5f) + float(popcnt(i)) + max(sin(0.0f), cos(0.0f));\n"
+ "    out[i] = helper(x) + table[i & 3] * SCALE + dot(v, v.wzyx) + length(v.xy) + clamp(x, 1.0f, 2.0f) + sqrt(abs(x)) + floor(x / 3.0f) + n.x + n.z + mix(0.0f, x, 0.5f) + float(popcount(i)) + max(sin(0.0f), cos(0.0f));\n"
  "}\n"
  "kernel void groups(device uint *out [[buffer(0)]], const device float *in [[buffer(1)]], threadgroup uint *unused_ [[threadgroup(0)]], uint i [[thread_position_in_grid]],\n"
  "                   uint l [[thread_index_in_threadgroup]], uint g [[threadgroup_position_in_grid]], uint w [[threads_per_threadgroup]])\n"
