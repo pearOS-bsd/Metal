@@ -17,6 +17,7 @@ Mac program -> Metal.framework (Apple) -> PearMetalDriver (MTLDevice, MTLBuffer,
 | HELLO | u32 version | u32 version, u64 registry id, u32 flags, device name |
 | BUFFER_NEW | u64 length (pages), u64 MTLResourceOptions, shm name | u64 handle, u64 GPU address |
 | LIBRARY_NEW | metallib / AIR bytes | u64 handle, function names |
+| LIBRARY_SOURCE | u32 language version, u32 flags, macros, Metal source (`docs/MSL.md`) | u64 handle, the compiler's warnings, function names |
 | FUNCTION_NEW | u64 library, name | u64 handle, u32 MTLFunctionType |
 | COMPUTE_PSO_NEW | u64 function | u64 handle, max threads per threadgroup, execution width, static threadgroup memory |
 | COMMIT | u64 queue id, the command list | u64 submission id |

@@ -8,6 +8,8 @@ Status (2026-12-14): **compute and render work end to end on pearOS** (lab VM, l
 
 Tests (build on a Mac, run on both): `tests/compute`, `tests/render`, `tests/surface`, `tests/nocopy` (no-copy buffers), `tests/state` (depth/stencil, blend colour, texture copies, buffer offsets, device limits).  `tests/features` (64-bit, SIMD, kernel textures, argument buffers, indirect work, lines, mipmaps) and `tests/objects` (events, fences, heaps, views, no-copy texture) print the same lines on a Mac and on pearOS; the Mac writes the AIR of their shaders (`tests/t.h`).
 
+Shaders from source (`newLibraryWithSource:`) are compiled by `pear-msl` (`compiler/`): `docs/MSL.md`.
+
 ## Plan
 1. Surface first: `docs/API-SURFACE.md` lists every `MTL*` symbol and protocol selector that real RenderBox, SwiftUICore, QuartzCore and CoreImage import (read with REA from the cache, never committed), ordered by use.
 2. `MTLCreateSystemDefaultDevice` + queue + buffer + texture + render pass over Vulkan (Mesa lavapipe in the VM, virgl / real GPU later); `IOSurface`-backed textures.
