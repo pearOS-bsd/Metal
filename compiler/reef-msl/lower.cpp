@@ -557,12 +557,13 @@ bool lowerBuiltins(llvm::Module& module, std::string& error)
     return true;
 }
 
-// Modified for pearOS: atomic_compare_exchange_weak's "expected" is a thread pointer, which clang passes as its generic one; AIR takes the thread pointer itself.
-void lowerCompareExchange(llvm::Module& module)
+// Modified for pearOS: AIR's atomics end in a volatile flag, and the "expected" of atomic_compare_exchange_weak is the thread pointer itself, not the generic one
+// clang passes.
+void lowerAtomics(llvm::Module& module)
 {
     std::vector<llvm::Function*> functions;
     for (llvm::Function& function : module) {
-        if (function.isDeclaration() && function.getName().starts_with("air.atomic.") && function.getName().contains(".cmpxchg."))
+        if (function.isDeclaration() && function.getName().starts_with("air.atomic."))
             functions.push_back(&function);
     }
     for (llvm::Function* function : functions) {
@@ -571,12 +572,25 @@ void lowerCompareExchange(llvm::Module& module)
             if (auto* call = llvm::dyn_cast<llvm::CallInst>(user))
                 calls.push_back(call);
         }
-        const std::string name = function->getName().str();
+        std::string name = function->getName().str();
         function->setName(name + ".generic");
+        // Load, store and the exchanges do not say the signedness: air.atomic.global.xchg.i32.
+        for (const char* operation : {".load.", ".store.", ".xchg.", ".cmpxchg.weak."}) {
+            const size_t at = name.find(operation);
+            if (at == std::string::npos)
+                continue;
+            const size_t type = at + std::string(operation).size();
+            if (name.compare(type, 2, "s.") == 0 || name.compare(type, 2, "u.") == 0)
+                name.erase(type, 2);
+        }
         for (llvm::CallInst* call : calls) {
             std::vector<llvm::Value*> arguments(call->arg_begin(), call->arg_end());
-            llvm::Value* generic = arguments[1];
-            arguments[1] = generic->stripPointerCasts();
+            llvm::Value* generic = nullptr;
+            if (name.find(".cmpxchg.") != std::string::npos) {
+                generic = arguments[1];
+                arguments[1] = generic->stripPointerCasts();
+            }
+            arguments.push_back(llvm::ConstantInt::getTrue(module.getContext()));
             std::vector<llvm::Type*> types;
             for (llvm::Value* argument : arguments)
                 types.push_back(argument->getType());
@@ -585,7 +599,7 @@ void lowerCompareExchange(llvm::Module& module)
             replacement->setAttributes(call->getAttributes());
             call->replaceAllUsesWith(replacement);
             call->eraseFromParent();
-            if (auto* cast = llvm::dyn_cast<llvm::Instruction>(generic); cast && cast->use_empty())
+            if (auto* cast = llvm::dyn_cast_or_null<llvm::Instruction>(generic); cast && cast->use_empty())
                 cast->eraseFromParent();
         }
         if (function->use_empty())
@@ -642,11 +656,11 @@ bool lowerIntrinsics(llvm::Module& module, bool fastMath, std::string& error)
         llvm::Type* type = call->getType();
         llvm::Value* replacement = nullptr;
         if (id == llvm::Intrinsic::cttz) {
-            replacement = callAir(builder, module, "air.ctz.u." + typeSuffix(type), type, {call->getArgOperand(0)});
+            replacement = callAir(builder, module, "air.ctz." + typeSuffix(type), type, {call->getArgOperand(0), builder.getFalse()});
         } else if (id == llvm::Intrinsic::abs) {
             replacement = callAir(builder, module, "air.abs.s." + typeSuffix(type), type, {call->getArgOperand(0)});
         } else if (id == llvm::Intrinsic::ctlz) {
-            replacement = callAir(builder, module, "air.clz.u." + typeSuffix(type), type, {call->getArgOperand(0)});
+            replacement = callAir(builder, module, "air.clz." + typeSuffix(type), type, {call->getArgOperand(0), builder.getFalse()});
         } else if (id == llvm::Intrinsic::bswap) {
             // Bytes in the other order: shifts and masks.
             const unsigned bytes = type->getScalarSizeInBits() / 8;
@@ -663,7 +677,7 @@ bool lowerIntrinsics(llvm::Module& module, bool fastMath, std::string& error)
             llvm::Value* second = call->getArgOperand(1);
             llvm::Value* amount = call->getArgOperand(2);
             if (first == second && id == llvm::Intrinsic::fshl) {
-                replacement = callAir(builder, module, "air.rotate.u." + typeSuffix(type), type, {first, amount});
+                replacement = callAir(builder, module, "air.rotate." + typeSuffix(type), type, {first, amount});
             } else {
                 // A funnel shift: the shifts that make it.
                 llvm::Type* integer = first->getType();
@@ -874,7 +888,7 @@ bool lowerModule(llvm::Module& module, std::vector<EntryPoint>& entries, const M
     runPasses(module, true);
     if (!runConstructors(module, entries, error) || !lowerBuiltins(module, error))
         return false;
-    lowerCompareExchange(module);
+    lowerAtomics(module);
 
     for (llvm::Function& function : module) {
         for (llvm::Instruction& instruction : llvm::instructions(function)) {

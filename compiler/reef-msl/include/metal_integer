@@ -1,4 +1,4 @@
-// Modified for pearOS: abs returns T, as Metal declares it.
+// Modified for pearOS: abs returns T, as Metal declares it; the AIR names of clz, ctz, popcount, reverse_bits, rotate (no sign) and abs_diff.
 // Integer functions. The AIR names carry the signedness before the type,
 // as conversions do: air.min.s.v2i32, air.popcount.u.i8.
 #ifndef __REEF_METAL_INTEGER
@@ -78,14 +78,16 @@ template <class T> using unsigned_type = typename __msl::conditional<__msl::trai
 
 #define __MSL_INTEGER(T, SIGN, S, ...)                                                                               \
     T abs(T x) __asm__("air.abs." #SIGN "." #S);                                                                    \
-    __integer::unsigned_type<T> absdiff(T x, T y) __asm__("air.absdiff." #SIGN "." #S);                             \
+    __integer::unsigned_type<T> absdiff(T x, T y) __asm__("air.abs_diff." #SIGN "." #S);                             \
     T addsat(T x, T y) __asm__("air.add_sat." #SIGN "." #S);                                                        \
     T subsat(T x, T y) __asm__("air.sub_sat." #SIGN "." #S);                                                        \
     T clamp(T x, T minval, T maxval) __asm__("air.clamp." #SIGN "." #S);                                            \
-    T clz(T x) __asm__("air.clz." #SIGN "." #S);                                                                    \
-    T ctz(T x) __asm__("air.ctz." #SIGN "." #S);                                                                    \
-    T popcount(T x) __asm__("air.popcount." #SIGN "." #S);                                                          \
-    T reverse_bits(T x) __asm__("air.reverse_bits." #SIGN "." #S);                                                  \
+    T __clz(T x, bool zero_undefined) __asm__("air.clz." #S);                                                       \
+    inline T clz(T x) { return __clz(x, false); }                                                                   \
+    T __ctz(T x, bool zero_undefined) __asm__("air.ctz." #S);                                                       \
+    inline T ctz(T x) { return __ctz(x, false); }                                                                   \
+    T popcount(T x) __asm__("air.popcount." #S);                                                          \
+    T reverse_bits(T x) __asm__("air.reverse_bits." #S);                                                  \
     T extract_bits(T x, uint offset, uint bits) __asm__("air.extract_bits." #SIGN "." #S);                          \
     T insert_bits(T base, T insert, uint offset, uint bits) __asm__("air.insert_bits." #SIGN "." #S);               \
     T hadd(T x, T y) __asm__("air.hadd." #SIGN "." #S);                                                             \
@@ -98,7 +100,7 @@ template <class T> using unsigned_type = typename __msl::conditional<__msl::trai
     T max3(T x, T y, T z) __asm__("air.max3." #SIGN "." #S);                                                        \
     T min3(T x, T y, T z) __asm__("air.min3." #SIGN "." #S);                                                        \
     T median3(T x, T y, T z) __asm__("air.median3." #SIGN "." #S);                                                  \
-    T rotate(T v, T i) __asm__("air.rotate." #SIGN "." #S);
+    T rotate(T v, T i) __asm__("air.rotate." #S);
 
 __MSL_EACH_INTEGER(__MSL_INTEGER)
 

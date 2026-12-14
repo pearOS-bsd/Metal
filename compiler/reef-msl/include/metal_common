@@ -1,0 +1,21 @@
+// Modified for pearOS: step and smoothstep are written out, AIR has no functions for them.
+// Common functions: mix, step, smoothstep and sign (clamp and saturate are
+// with the math functions, which have fast variants).
+#ifndef __REEF_METAL_COMMON
+#define __REEF_METAL_COMMON
+
+#include <metal_math>
+
+#define __MSL_COMMON(T, S, ...)                                                                                      \
+    T mix(T x, T y, T a) __asm__("air.mix." #S);                                                                    \
+    inline T step(T edge, T x) { return T(1) - saturate(ceil(edge - x)); }                                          \
+    inline T smoothstep(T edge0, T edge1, T x) { T t = saturate((x - edge0) / (edge1 - edge0)); return t * t * (T(3) - T(2) * t); } \
+    T sign(T x) __asm__("air.sign." #S);
+
+namespace metal {
+
+__MSL_EACH_FLOAT(__MSL_COMMON)
+
+} // namespace metal
+
+#endif

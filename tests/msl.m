@@ -35,6 +35,7 @@ static id<MTLBuffer> run(NSString *what, id<MTLLibrary> l, NSString *fn, NSUInte
 	[c setBuffer:out offset:0 atIndex:0];
 	[c setBuffer:inb offset:0 atIndex:1];
 	if (tex) [c setTexture:tex atIndex:0];
+	[c setThreadgroupMemoryLength:32 atIndex:0];
 	[c dispatchThreadgroups:MTLSizeMake(n / 8, 1, 1) threadsPerThreadgroup:MTLSizeMake(8, 1, 1)];
 	[c endEncoding];
 	[cb commit];
@@ -66,10 +67,9 @@ static NSString *const kernels =
  "    float3 n = normalize(float3(3, 0, 4));\n"
  "    out[i] = helper(x) + table[i & 3] * SCALE + dot(v, v.wzyx) + length(v.xy) + clamp(x, 1.0f, 2.0f) + sqrt(abs(x)) + floor(x / 3.0f) + n.x + n.z + mix(0.0f, x, 0.5f) + float(popcount(i)) + max(sin(0.0f), cos(0.0f));\n"
  "}\n"
- "kernel void groups(device uint *out [[buffer(0)]], const device float *in [[buffer(1)]], threadgroup uint *unused_ [[threadgroup(0)]], uint i [[thread_position_in_grid]],\n"
+ "kernel void groups(device uint *out [[buffer(0)]], const device float *in [[buffer(1)]], threadgroup uint *scratch [[threadgroup(0)]], uint i [[thread_position_in_grid]],\n"
  "                   uint l [[thread_index_in_threadgroup]], uint g [[threadgroup_position_in_grid]], uint w [[threads_per_threadgroup]])\n"
  "{\n"
- "    threadgroup uint scratch[8];\n"
  "    scratch[l] = uint(in[i]) + 1;\n"
  "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
  "    out[i] = scratch[w - 1 - l] * 100 + g * 10 + l;\n"
