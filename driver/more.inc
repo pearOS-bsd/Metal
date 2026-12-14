@@ -386,15 +386,4 @@ static uint64_t pear_memsize(void)
 - (BOOL)supportsPrimitiveMotionBlur { return NO; }
 - (uint64_t)recommendedMaxWorkingSetSize { return pear_memsize() / 4 * 3; }
 - (uint64_t)sharedMemorySize { return pear_memsize(); }
-/* Metal compiles source with Apple's compiler service, which pearOS does not run: say so instead of waiting for it */
-- (id<MTLLibrary>)newLibraryWithSource:(NSString *)src options:(MTLCompileOptions *)o error:(NSError **)e
-{
-	say("PearMetalDriver: newLibraryWithSource: there is no Metal shading language compiler\n");
-	if (e) *e = [NSError errorWithDomain:@"MTLLibraryErrorDomain" code:3 userInfo:@{ NSLocalizedDescriptionKey: @"pearOS has no Metal shading language compiler; use a compiled metallib" }];
-	return nil;
-}
-- (void)newLibraryWithSource:(NSString *)src options:(MTLCompileOptions *)o completionHandler:(void (^)(id<MTLLibrary>, NSError *))h
-{
-	NSError *e = nil; [self newLibraryWithSource:src options:o error:&e]; h(nil, e);
-}
 @end
