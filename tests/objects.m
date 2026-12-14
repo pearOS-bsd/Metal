@@ -130,6 +130,13 @@ int main(int argc, char **argv)
 		  uint32_t q = 0; if (t2) [t2 getBytes:&q bytesPerRow:4 fromRegion:MTLRegionMake2D(1, 1, 1, 1) mipmapLevel:0];
 		  printf("objects: no-copy texture of 64 x 64 over 32768 bytes: %s, pixel 1,1 %08x (%s)\n", t2 ? "made" : "nil", q, q == 0xff000100u ? "rows of width x 4" : q == 0xff000200u ? "rows of length / height" : "other"); }
 
+		/* and with a width that no alignment divides: 63 pixels of 4 bytes; a mark per candidate row size at pixel 0,1 */
+		{ void *m3 = NULL; posix_memalign(&m3, page, 2 * len); memset(m3, 0, 2 * len); ((uint32_t *)m3)[63] = 0xff000001u; ((uint32_t *)m3)[64] = 0xff000002u; ((uint32_t *)m3)[128] = 0xff000003u;
+		  MTLTextureDescriptor *od = [nd copy]; od.width = 63; od.height = 8;
+		  id<MTLTexture> t3 = [(id)dev respondsToSelector:sel] ? ((id (*)(id, SEL, void *, NSUInteger, id, id))objc_msgSend)(dev, sel, m3, 32768, od, nil) : nil;
+		  uint32_t q = 0; if (t3) [t3 getBytes:&q bytesPerRow:4 fromRegion:MTLRegionMake2D(0, 1, 1, 1) mipmapLevel:0];
+		  printf("objects: no-copy texture 63 wide: %s, pixel 0,1 %08x (%s); linear alignment %lu\n", t3 ? "made" : "nil", q, q == 0xff000001u ? "rows of 252" : q == 0xff000002u ? "rows of 256" : q == 0xff000003u ? "rows of 512" : "other",
+		         (unsigned long)[dev minimumLinearTextureAlignmentForPixelFormat:MTLPixelFormatRGBA8Unorm]); }
 		id<MTLLibrary> src = [dev newLibraryWithSource:@"kernel void k() {}" options:nil error:&e];
 		printf("objects: newLibraryWithSource: %s\n", src ? "a library" : e.localizedDescription.UTF8String);
 		printf("objects: %s\n", bad ? "FAILED" : "PASS");
