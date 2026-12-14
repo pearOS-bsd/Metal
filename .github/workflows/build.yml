@@ -22,6 +22,13 @@ jobs:
             cat "$RUNNER_TEMP/$t.log"
             if grep -q "device (none)" "$RUNNER_TEMP/$t.log"; then echo "::notice::this runner has no Metal device: $t not run"; elif [ $code != 0 ]; then exit $code; fi
           done
+      # Apple's AIR of the probe's kernels, to compare its declarations with pear-msl's
+      - name: AIR of tests/msl (Apple's compiler)
+        run: xcrun -sdk macosx metal -c tests/msl/ops.metal -o "$RUNNER_TEMP/ops.air" || echo "::notice::this runner has no metal compiler"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: air
+          path: ${{ runner.temp }}/ops.air
       # the Mach-O test, to run on a pearOS machine (which has no Apple compiler)
       - uses: actions/upload-artifact@v4
         with:

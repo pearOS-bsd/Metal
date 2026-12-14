@@ -1,0 +1,107 @@
+// Barriers for kernels.
+#ifndef __REEF_METAL_COMPUTE
+#define __REEF_METAL_COMPUTE
+
+#include <metal_types>
+
+namespace metal {
+
+enum class mem_flags {
+    mem_none = 0,
+    mem_device = 1,
+    mem_threadgroup = 2,
+    mem_texture = 4,
+    mem_threadgroup_imageblock = 8,
+    mem_object_data = 16,
+};
+
+constexpr mem_flags operator|(mem_flags a, mem_flags b)
+{
+    return mem_flags(int(a) | int(b));
+}
+
+constexpr mem_flags mem_none = mem_flags::mem_none;
+constexpr mem_flags mem_device = mem_flags::mem_device;
+constexpr mem_flags mem_threadgroup = mem_flags::mem_threadgroup;
+constexpr mem_flags mem_texture = mem_flags::mem_texture;
+constexpr mem_flags mem_threadgroup_imageblock = mem_flags::mem_threadgroup_imageblock;
+constexpr mem_flags mem_object_data = mem_flags::mem_object_data;
+
+namespace __barrier {
+
+// The memory flags, then the scope: 1 the threadgroup, 4 the SIMD group.
+void wait(uint flags, uint scope) __asm__("air.wg.barrier");
+void wait_simd(uint flags, uint scope) __asm__("air.simdgroup.barrier");
+
+} // namespace __barrier
+
+inline void threadgroup_barrier(mem_flags flags)
+{
+    __barrier::wait(uint(flags), 1);
+}
+
+inline void simdgroup_barrier(mem_flags flags)
+{
+    __barrier::wait_simd(uint(flags), 4);
+}
+
+// Modified for pearOS: the SIMD-group and quad-group functions (the air.simd_* and air.quad_* declarations Apple's compiler writes).
+#define __PEAR_CONVERGENT(N) __attribute__((convergent)) __asm__(N)
+#define __PEAR_ONE(G, OP, T, S) T G##_##OP(T x) __PEAR_CONVERGENT("air." #G "_" #OP "." S);
+#define __PEAR_IDX(G, OP, T, S) T G##_##OP(T x, ushort i) __PEAR_CONVERGENT("air." #G "_" #OP "." S);
+#define __PEAR_NUMERIC(G, T, S) __PEAR_ONE(G, sum, T, S) __PEAR_ONE(G, product, T, S) __PEAR_ONE(G, min, T, S) __PEAR_ONE(G, max, T, S) \
+    __PEAR_ONE(G, prefix_inclusive_sum, T, S) __PEAR_ONE(G, prefix_exclusive_sum, T, S) __PEAR_ONE(G, prefix_inclusive_product, T, S) __PEAR_ONE(G, prefix_exclusive_product, T, S) \
+    __PEAR_ONE(G, broadcast_first, T, S) __PEAR_IDX(G, broadcast, T, S) __PEAR_IDX(G, shuffle, T, S) __PEAR_IDX(G, shuffle_up, T, S) __PEAR_IDX(G, shuffle_down, T, S) \
+    __PEAR_IDX(G, shuffle_xor, T, S) __PEAR_IDX(G, shuffle_rotate_up, T, S) __PEAR_IDX(G, shuffle_rotate_down, T, S)
+#define __PEAR_BITS(G, T, S) __PEAR_ONE(G, and, T, S) __PEAR_ONE(G, or, T, S) __PEAR_ONE(G, xor, T, S)
+#define __PEAR_GROUPS(G) \
+    __PEAR_NUMERIC(G, float, "f32") \
+    __PEAR_NUMERIC(G, float2, "v2f32") \
+    __PEAR_NUMERIC(G, float3, "v3f32") \
+    __PEAR_NUMERIC(G, float4, "v4f32") \
+    __PEAR_NUMERIC(G, half, "f16") \
+    __PEAR_NUMERIC(G, half2, "v2f16") \
+    __PEAR_NUMERIC(G, half3, "v3f16") \
+    __PEAR_NUMERIC(G, half4, "v4f16") \
+    __PEAR_NUMERIC(G, int, "s.i32") __PEAR_BITS(G, int, "s.i32") \
+    __PEAR_NUMERIC(G, int2, "s.v2i32") __PEAR_BITS(G, int2, "s.v2i32") \
+    __PEAR_NUMERIC(G, int3, "s.v3i32") __PEAR_BITS(G, int3, "s.v3i32") \
+    __PEAR_NUMERIC(G, int4, "s.v4i32") __PEAR_BITS(G, int4, "s.v4i32") \
+    __PEAR_NUMERIC(G, uint, "u.i32") __PEAR_BITS(G, uint, "u.i32") \
+    __PEAR_NUMERIC(G, uint2, "u.v2i32") __PEAR_BITS(G, uint2, "u.v2i32") \
+    __PEAR_NUMERIC(G, uint3, "u.v3i32") __PEAR_BITS(G, uint3, "u.v3i32") \
+    __PEAR_NUMERIC(G, uint4, "u.v4i32") __PEAR_BITS(G, uint4, "u.v4i32") \
+    __PEAR_NUMERIC(G, short, "s.i16") __PEAR_BITS(G, short, "s.i16") \
+    __PEAR_NUMERIC(G, short2, "s.v2i16") __PEAR_BITS(G, short2, "s.v2i16") \
+    __PEAR_NUMERIC(G, short3, "s.v3i16") __PEAR_BITS(G, short3, "s.v3i16") \
+    __PEAR_NUMERIC(G, short4, "s.v4i16") __PEAR_BITS(G, short4, "s.v4i16") \
+    __PEAR_NUMERIC(G, ushort, "u.i16") __PEAR_BITS(G, ushort, "u.i16") \
+    __PEAR_NUMERIC(G, ushort2, "u.v2i16") __PEAR_BITS(G, ushort2, "u.v2i16") \
+    __PEAR_NUMERIC(G, ushort3, "u.v3i16") __PEAR_BITS(G, ushort3, "u.v3i16") \
+    __PEAR_NUMERIC(G, ushort4, "u.v4i16") __PEAR_BITS(G, ushort4, "u.v4i16") \
+    __PEAR_NUMERIC(G, char, "s.i8") __PEAR_BITS(G, char, "s.i8") \
+    __PEAR_NUMERIC(G, char2, "s.v2i8") __PEAR_BITS(G, char2, "s.v2i8") \
+    __PEAR_NUMERIC(G, char3, "s.v3i8") __PEAR_BITS(G, char3, "s.v3i8") \
+    __PEAR_NUMERIC(G, char4, "s.v4i8") __PEAR_BITS(G, char4, "s.v4i8") \
+    __PEAR_NUMERIC(G, uchar, "u.i8") __PEAR_BITS(G, uchar, "u.i8") \
+    __PEAR_NUMERIC(G, uchar2, "u.v2i8") __PEAR_BITS(G, uchar2, "u.v2i8") \
+    __PEAR_NUMERIC(G, uchar3, "u.v3i8") __PEAR_BITS(G, uchar3, "u.v3i8") \
+    __PEAR_NUMERIC(G, uchar4, "u.v4i8") __PEAR_BITS(G, uchar4, "u.v4i8")
+__PEAR_GROUPS(simd)
+__PEAR_GROUPS(quad)
+bool simd_all(bool x) __PEAR_CONVERGENT("air.simd_all");
+bool simd_any(bool x) __PEAR_CONVERGENT("air.simd_any");
+bool simd_is_first() __PEAR_CONVERGENT("air.simd_is_first");
+bool quad_all(bool x) __PEAR_CONVERGENT("air.quad_all");
+bool quad_any(bool x) __PEAR_CONVERGENT("air.quad_any");
+bool quad_is_first() __PEAR_CONVERGENT("air.quad_is_first");
+#undef __PEAR_GROUPS
+#undef __PEAR_BITS
+#undef __PEAR_NUMERIC
+#undef __PEAR_IDX
+#undef __PEAR_ONE
+#undef __PEAR_CONVERGENT
+
+} // namespace metal
+
+#endif

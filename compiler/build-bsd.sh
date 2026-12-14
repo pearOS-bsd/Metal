@@ -6,6 +6,8 @@ set -e
 OUT="${1:?output directory}"; H="$(cd "$(dirname "$0")" && pwd)"; S="$(dirname "$H")/upstream/reef-msl"; L="${LLVM19:-/usr/local/llvm19}"
 [ -x "$L/bin/clang++" ] && [ -f "$L/lib/libclangCodeGen.a" ] || { echo "pear-msl: the llvm19 package is needed ($L)" >&2; exit 1; }
 mkdir -p "$OUT/o"
+# the front end: upstream/reef-msl, with the files of compiler/reef-msl ("Modified for pearOS") in place of theirs
+rm -rf "$OUT/reef-msl"; cp -R "$S" "$OUT/reef-msl"; cp -R "$H/reef-msl/." "$OUT/reef-msl/"; S="$OUT/reef-msl"
 # the Metal standard library headers as string literals (what upstream's embed.cmake writes)
 {
 	printf '#include "frontend.h"\n\nnamespace cutefish::reef::metal::msl {\n\nconst Header headers[] = {\n'
