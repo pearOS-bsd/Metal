@@ -34,8 +34,8 @@ kernel void atomics(device atomic_uint *a [[buffer(0)]], device atomic_int *b [[
   atomic_fetch_or_explicit(g, 1, memory_order_relaxed); threadgroup_barrier(mem_flags::mem_threadgroup); simdgroup_barrier(mem_flags::mem_none); }
 kernel void math_float(device float4 *o [[buffer(0)]], uint i [[thread_position_in_grid]])
 { float4 x = o[i]; o[i] = sin(x) + cos(x) + tan(x) + exp(x) + exp2(x) + log(x) + log2(x) + log10(x) + pow(x, x) + powr(x, x) + sqrt(x) + rsqrt(x) + fabs(x) + floor(x) + ceil(x) + round(x) + trunc(x) + rint(x) + fract(x)
-  + atan2(x, x) + atan(x) + asin(x) + acos(x) + sinh(x) + cosh(x) + tanh(x) + fmod(x, x) + step(x, x) + smoothstep(x, x + 1, x) + sign(x) + saturate(x) + fmin3(x, x, x) + fmax3(x, x, x) + median3(x, x, x) + fdim(x, x) + exp10(x);
-  o[i] += float4(length(x) + distance(x, x) + dot(x, x)) + reflect(x, normalize(x)) + float4(cross(x.xyz, x.yzw), 1) + float4(all(x > 0) || any(x < 0)) + select(x, x + 1, isnan(x) || isinf(x)); }
+  + atan2(x, x) + atan(x) + asin(x) + acos(x) + sinh(x) + cosh(x) + tanh(x) + fmod(x, x) + step(x, x) + smoothstep(x, x + 1, x) + sign(x) + saturate(x) + fmin3(x, x, x) + fmax3(x, x, x) + median3(x, x, x) + fdim(x, x) + exp10(x) + copysign(x, x);
+  o[i] += float4(length(x) + distance(x, x) + dot(x, x) + length_squared(x)) + reflect(x, normalize(x)) + refract(x, x, 0.5f) + faceforward(x, x, x) + float4(cross(x.xyz, x.yzw), 1) + float4(all(x > 0) || any(x < 0)) + select(x, x + 1, isnan(x) || isinf(x)); }
 kernel void math_int(device uint4 *u [[buffer(0)]], device int4 *n [[buffer(1)]], device half4 *h [[buffer(2)]], uint i [[thread_position_in_grid]])
 { u[i] = popcount(u[i]) + clz(u[i]) + ctz(u[i]) + reverse_bits(u[i]) + min(u[i], 7u) + max(u[i], 1u) + mulhi(u[i], u[i]) + rotate(u[i], u[i]) + extract_bits(u[i], 1, 3) + insert_bits(u[i], u[i], 1, 3);
   n[i] = abs(n[i]) + clamp(n[i], -1, 1) + as_type<int4>(u[i]) + int4(h[i]) + addsat(n[i], n[i]) + hadd(n[i], n[i]); h[i] = sin(h[i]) + sqrt(h[i]) + half4(u[i]); }

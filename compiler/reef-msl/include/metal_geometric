@@ -1,0 +1,95 @@
+// Geometric functions. length, distance and normalize have fast and
+// precise variants, as the math functions do.
+#ifndef __REEF_METAL_GEOMETRIC
+#define __REEF_METAL_GEOMETRIC
+
+#include <metal_math>
+
+#define __MSL_EACH_FLOAT_VECTOR(M, ...)                                                                              \
+    M(float2, float, v2f32, __VA_ARGS__)                                                                             \
+    M(float3, float, v3f32, __VA_ARGS__)                                                                             \
+    M(float4, float, v4f32, __VA_ARGS__)                                                                             \
+    M(half2, half, v2f16, __VA_ARGS__)                                                                               \
+    M(half3, half, v3f16, __VA_ARGS__)                                                                               \
+    M(half4, half, v4f16, __VA_ARGS__)
+
+// Modified for pearOS: AIR has a function for dot only (metal2vulkan reads no other); the rest of this header is written out.
+#define __MSL_DOT(T, E, S, ...) E dot(T x, T y) __asm__("air.dot." #S);
+#define __MSL_GEOMETRIC(T, E, S, ...)                                                                                \
+    inline E length_squared(T x) { return dot(x, x); }                                                               \
+    inline E distance_squared(T x, T y) { return dot(x - y, x - y); }                                                \
+    inline T faceforward(T n, T i, T nref) { return dot(nref, i) < E(0) ? n : -n; }                                  \
+    inline T reflect(T i, T n) { return i - E(2) * dot(n, i) * n; }                                                  \
+    inline T refract(T i, T n, E eta)                                                                                \
+    {                                                                                                                \
+        E d = dot(n, i);                                                                                             \
+        E k = E(1) - eta * eta * (E(1) - d * d);                                                                     \
+        return k < E(0) ? T(E(0)) : eta * i - (eta * d + E(sqrt(k))) * n;                                            \
+    }                                                                                                                \
+    inline E length(T x) { return sqrt(dot(x, x)); }                                                                 \
+    inline E distance(T x, T y) { return length(x - y); }                                                            \
+    inline T normalize(T x) { return x * E(rsqrt(dot(x, x))); }
+
+namespace metal {
+
+__MSL_EACH_FLOAT_VECTOR(__MSL_DOT)
+__MSL_EACH_FLOAT_VECTOR(__MSL_GEOMETRIC)
+
+inline float3 cross(float3 x, float3 y) { return x.yzx * y.zxy - x.zxy * y.yzx; }
+inline half3 cross(half3 x, half3 y) { return x.yzx * y.zxy - x.zxy * y.yzx; }
+
+inline float length(float x)
+{
+    return fabs(x);
+}
+
+inline half length(half x)
+{
+    return fabs(x);
+}
+
+inline float distance(float x, float y)
+{
+    return fabs(x - y);
+}
+
+inline half distance(half x, half y)
+{
+    return fabs(x - y);
+}
+
+inline float normalize(float x)
+{
+    return sign(x);
+}
+
+inline half normalize(half x)
+{
+    return sign(x);
+}
+
+inline float dot(float x, float y)
+{
+    return x * y;
+}
+
+inline half dot(half x, half y)
+{
+    return x * y;
+}
+
+// (fast:: and precise:: name the same here)
+namespace fast {
+using metal::distance;
+using metal::length;
+using metal::normalize;
+}
+namespace precise {
+using metal::distance;
+using metal::length;
+using metal::normalize;
+}
+
+} // namespace metal
+
+#endif

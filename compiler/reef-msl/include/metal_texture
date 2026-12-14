@@ -231,26 +231,25 @@ constant _sampler_t *__msl_constant_sampler(ulong state) __asm__("reef.msl.const
 
 namespace metal {
 
+// Modified for pearOS: one word, as Apple's sampler is (argument buffers are laid out with it).  It holds the state of a sampler the program declares, or the handle of one that
+// comes as an argument or from a buffer; the lowering knows which (lowerBuiltins, constant_sampler).
 struct sampler {
-    constant _sampler_t *__h;
     ulong __state;
 
     constexpr sampler()
-        : __h(nullptr)
-        , __state(__sampler::make())
+        : __state(__sampler::make())
     {
     }
 
     template <class... A, class = __msl::enable_if_t<(sizeof...(A) > 0) && (true && ... && __sampler::is_option<A>::value)>>
     constexpr sampler(A... options)
-        : __h(nullptr)
-        , __state(__sampler::make(options...))
+        : __state(__sampler::make(options...))
     {
     }
 
     constant _sampler_t *__handle() const
     {
-        return __h ? __h : __msl_constant_sampler(__state);
+        return __msl_constant_sampler(__state);
     }
 };
 

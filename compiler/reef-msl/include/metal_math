@@ -17,6 +17,8 @@
 
 // Modified for pearOS: AIR has no fdim.
 #define __PEAR_FDIM(T, S, ...) T __pear_fmax(T x, T y) __asm__("air." __MSL_FAST "fmax." #S); inline T fdim(T x, T y) { return __pear_fmax(x - y, T(0)); }
+// Modified for pearOS: copysign is LLVM's intrinsic in AIR.
+#define __PEAR_COPYSIGN(T, S, ...) T copysign(T x, T y) __asm__("llvm.copysign." #S);
 #define __MSL_MATH1(T, S, NAME, AIR) T NAME(T x) __asm__("air." __MSL_FAST AIR "." #S);
 #define __MSL_MATH2(T, S, NAME, AIR) T NAME(T x, T y) __asm__("air." __MSL_FAST AIR "." #S);
 #define __MSL_MATH3(T, S, NAME, AIR) T NAME(T x, T y, T z) __asm__("air." __MSL_FAST AIR "." #S);
@@ -55,7 +57,7 @@
     __MSL_EACH_FLOAT(__MSL_MATH1, trunc, "trunc")                                                                    \
     __MSL_EACH_FLOAT(__MSL_MATH1, saturate, "saturate")                                                              \
     __MSL_EACH_FLOAT(__MSL_MATH2, atan2, "atan2")                                                                    \
-    __MSL_EACH_FLOAT(__MSL_MATH2, copysign, "copysign")                                                              \
+    __MSL_EACH_FLOAT(__PEAR_COPYSIGN)                                                                                \
     __MSL_EACH_FLOAT(__MSL_MATH2, divide, "divide")                                                                  \
     __MSL_EACH_FLOAT(__PEAR_FDIM)                                                                                    \
     __MSL_EACH_FLOAT(__MSL_MATH2, fmax, "fmax")                                                                      \

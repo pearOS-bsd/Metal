@@ -78,7 +78,6 @@ const Operation floatOperations[] = {
     {llvm::Intrinsic::log10, "log10"},
     {llvm::Intrinsic::pow, "pow"},
     {llvm::Intrinsic::fma, "fma"},
-    {llvm::Intrinsic::copysign, "copysign"},
     {llvm::Intrinsic::minnum, "fmin"},
     {llvm::Intrinsic::maxnum, "fmax"},
     {llvm::Intrinsic::minimum, "fmin"},
@@ -472,12 +471,19 @@ bool lowerBuiltins(llvm::Module& module, std::string& error)
             if (name == "constant_sampler") {
                 auto* state = llvm::dyn_cast<llvm::ConstantInt>(call->getArgOperand(0));
                 if (!state) {
-                    // A sampler that a buffer holds: its handle is there at run time, the state is never used.
-                    if (!llvm::isa<llvm::LoadInst>(call->getArgOperand(0))) {
+                    // Modified for pearOS: a sampler that a buffer holds (or an argument): the word is its handle.
+                    llvm::Value* word = call->getArgOperand(0);
+                    llvm::Value* handle = nullptr;
+                    if (auto* load = llvm::dyn_cast<llvm::LoadInst>(word)) {
+                        llvm::IRBuilder<> at(load);
+                        handle = at.CreateAlignedLoad(call->getType(), load->getPointerOperand(), load->getAlign());
+                    } else if (auto* cast = llvm::dyn_cast<llvm::PtrToIntInst>(word)) {
+                        handle = builder.CreatePointerBitCastOrAddrSpaceCast(cast->getPointerOperand(), call->getType());
+                    } else {
                         error = "a sampler declared in the program needs a state known at compile time";
                         return false;
                     }
-                    call->replaceAllUsesWith(llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(call->getType())));
+                    call->replaceAllUsesWith(handle);
                     call->eraseFromParent();
                     continue;
                 }

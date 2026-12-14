@@ -5,7 +5,8 @@ OUT="${1:?output directory}"; H="$(cd "$(dirname "$0")" && pwd)"
 sh "$H/build-bsd.sh" "$OUT"
 printf '#include <metal_stdlib>\nusing namespace metal;\nkernel void k(device float *o [[buffer(0)]], uint i [[thread_position_in_grid]]) { o[i] = sin(float(i)) * SCALE; }\n' >"$OUT/good.metal"
 "$OUT/pear-msl" -D SCALE=2 <"$OUT/good.metal" >"$OUT/good.air"
-[ "$(head -c 2 "$OUT/good.air")" = BC ] || { echo "smoke: no bitcode"; exit 1; }
+magic=$(od -An -tx1 -N4 "$OUT/good.air" | tr -d ' ')
+[ "$magic" = dec0170b ] || [ "$magic" = 4243c0de ] || { echo "smoke: no bitcode"; exit 1; }
 printf 'kernel void k() { nothing_here(); }\n' >"$OUT/bad.metal"
 code=0; "$OUT/pear-msl" <"$OUT/bad.metal" >/dev/null 2>"$OUT/bad.log" || code=$?
 cat "$OUT/bad.log"
