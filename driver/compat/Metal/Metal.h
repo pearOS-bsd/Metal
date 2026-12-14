@@ -29,6 +29,11 @@ typedef NSUInteger MTLResourceOptions, MTLStorageMode, MTLCPUCacheMode, MTLHazar
 	MTLLoadAction, MTLStoreAction, MTLBlendFactor, MTLBlendOperation, MTLColorWriteMask, MTLCompareFunction, MTLSamplerMinMagFilter, MTLSamplerMipFilter,
 	MTLSamplerAddressMode, MTLSamplerBorderColor, MTLVertexFormat, MTLVertexStepFunction;
 typedef NSInteger MTLGPUFamily;
+typedef NSUInteger MTLDataType, MTLBindingAccess, MTLHeapType, MTLSparsePageSize;
+typedef uint8_t MTLTextureSwizzle;
+typedef struct { MTLTextureSwizzle red, green, blue, alpha; } MTLTextureSwizzleChannels;
+typedef struct { NSUInteger size, align; } MTLSizeAndAlign;
+enum { MTLResourceUsageRead = 1, MTLResourceUsageWrite = 2 };
 enum { MTLPurgeableStateKeepCurrent = 1, MTLPurgeableStateNonVolatile = 2, MTLPurgeableStateVolatile = 3, MTLPurgeableStateEmpty = 4 };
 enum { MTLCommandBufferStatusNotEnqueued = 0, MTLCommandBufferStatusEnqueued = 1, MTLCommandBufferStatusCommitted = 2, MTLCommandBufferStatusScheduled = 3, MTLCommandBufferStatusCompleted = 4, MTLCommandBufferStatusError = 5 };
 enum { MTLTextureType1D = 0, MTLTextureType1DArray = 1, MTLTextureType2D = 2, MTLTextureType2DArray = 3, MTLTextureType2DMultisample = 4, MTLTextureTypeCube = 5, MTLTextureTypeCubeArray = 6, MTLTextureType3D = 7 };
@@ -71,6 +76,9 @@ extern NSString *const MTLCommandBufferErrorDomain;
 @protocol MTLFence <NSObject> @property(readonly) id<MTLDevice> device; @end
 @protocol MTLDrawable <NSObject> - (void)present; - (void)presentAtTime:(double)t; - (void)presentAfterMinimumDuration:(double)d; @end
 @protocol MTLHeap <NSObject> @property(readonly) id<MTLDevice> device; @end
+@protocol MTLEvent <NSObject> @property(readonly) id<MTLDevice> device; @end
+@protocol MTLSharedEvent <MTLEvent> @end
+@protocol MTLArgumentEncoder <NSObject> @property(readonly) id<MTLDevice> device; @end
 @protocol MTLComputePipelineState <NSObject> @property(readonly) id<MTLDevice> device; @end
 @protocol MTLRenderPipelineState <NSObject> @property(readonly) id<MTLDevice> device; @end
 @protocol MTLDepthStencilState <NSObject> @property(readonly) id<MTLDevice> device; @end
@@ -138,6 +146,15 @@ typedef void (^MTLNewComputePipelineStateCompletionHandler)(id<MTLComputePipelin
 @property(copy) MTLStencilDescriptor *frontFaceStencil, *backFaceStencil;
 @end
 @interface MTLCommandBufferDescriptor : NSObject <NSCopying> @end
+@interface MTLHeapDescriptor : NSObject <NSCopying>
+@property NSUInteger size; @property MTLStorageMode storageMode; @property MTLCPUCacheMode cpuCacheMode; @property MTLHazardTrackingMode hazardTrackingMode; @property MTLHeapType type;
+@end
+@interface MTLArgumentDescriptor : NSObject <NSCopying>
+@property MTLDataType dataType; @property NSUInteger index, arrayLength, constantBlockAlignment; @property MTLBindingAccess access; @property MTLTextureType textureType;
+@end
+@interface MTLSharedEventListener : NSObject @property(readonly) dispatch_queue_t dispatchQueue; @end
+@interface MTLSharedEventHandle : NSObject @end
+@interface MTLCompileOptions : NSObject <NSCopying> @end
 @interface MTLComputePassDescriptor : NSObject <NSCopying> @end
 @interface MTLBlitPassDescriptor : NSObject <NSCopying> @end
 #endif

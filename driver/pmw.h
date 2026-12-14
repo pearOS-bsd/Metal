@@ -20,12 +20,13 @@ enum pmw_op {
 	PMW_RELEASE = 2,	/* u64 handle -> nothing */
 	PMW_LIMITS = 3,		/* nothing -> u64 maxBufferLength of the helper's Vulkan device */
 	PMW_BUFFER_NEW = 10,	/* u64 length, u64 options (MTLResourceOptions), shm name (NUL-terminated, empty: private memory) -> u64 handle, u64 gpu address */
-	PMW_TEXTURE_NEW = 11,	/* pmw_texture_desc, shm name (empty: the helper owns the memory) -> u64 handle */
+	PMW_TEXTURE_NEW = 11,	/* pmw_texture_desc, shm name (empty: the helper owns the memory) -> u64 handle, u64 resource id (every request that makes a texture or a sampler answers both) */
 	PMW_TEXTURE_REPLACE = 12, /* u64 tex, pmw_region, u32 level, u32 slice, u64 bytesPerRow, u64 bytesPerImage, the bytes -> nothing */
 	PMW_TEXTURE_GET = 13,	/* u64 tex, pmw_region, u32 level, u32 slice, u64 bytesPerRow, u64 bytesPerImage -> the bytes */
 	PMW_TEXTURE_IOSURFACE = 14, /* pmw_texture_desc, pmw_iosurface_plane -> u64 handle: a texture over the memory of an IOSurface (the helper opens it through darwinator's /dev/iosurface) */
 	PMW_TEXTURE_VIEW = 15,	/* u64 texture, u32 MTLPixelFormat -> u64 handle: newTextureViewWithPixelFormat: */
 	PMW_BUFFER_TEXTURE = 16, /* u64 buffer, u64 offset, u64 bytesPerRow, pmw_texture_desc -> u64 handle: -[MTLBuffer newTextureWithDescriptor:offset:bytesPerRow:] */
+	PMW_TEXTURE_VIEW_FULL = 17, /* u64 texture, u32 format, u32 type, u32 has swizzle, u32 r g b a, u64 level, levels, slice, slices -> u64 handle, u64 resource id */
 	PMW_LIBRARY_NEW = 20,	/* the metallib (or AIR bitcode) bytes -> u64 handle, then the function names (NUL-separated) */
 	PMW_LIBRARY_FILE = 22,	/* a metallib path (NUL-terminated) the helper reads itself (a system library such as QuartzCore's, for a native client) -> as PMW_LIBRARY_NEW */
 	PMW_FUNCTION_NEW = 21,	/* u64 library, name (NUL-terminated) -> u64 handle, u32 function type (MTLFunctionType) */
@@ -33,6 +34,9 @@ enum pmw_op {
 	PMW_RENDER_PSO_NEW = 31,  /* pmw_render_desc [, u32 n, n x {u32 attribute, MTLVertexFormat, offset, buffer}, u32 m, m x {u32 buffer, stride, MTLVertexStepFunction, step rate}] -> u64 handle */
 	PMW_SAMPLER_NEW = 32,	/* pmw_sampler_desc -> u64 handle */
 	PMW_DEPTH_STENCIL_NEW = 33, /* pmw_depth_stencil_desc -> u64 handle */
+	PMW_ARGENC_NEW = 34,	/* u64 function, u32 buffer index -> u64 handle, u64 encodedLength, u64 alignment */
+	PMW_ARGENC_ARGS = 35,	/* u32 n, n x {u32 dataType, index, arrayLength, access, textureType, constantBlockAlignment} -> as PMW_ARGENC_NEW */
+	PMW_ARGENC_SET = 36,	/* u64 encoder, u64 argument buffer, u64 offset, u32 kind (0 buffer, 1 texture, 2 sampler, 3 constant), u32 index, u64 object, u64 object offset -> kind 3: u64 the constant's offset in the buffer */
 	PMW_COMMIT = 40,	/* u64 queue id (the driver's), the command list (pmw_cmd records) -> u64 submission id */
 	PMW_WAIT = 41,		/* u64 submission id -> u32 MTLCommandBufferStatus, error text */
 };
@@ -51,6 +55,7 @@ enum pmw_cmd_code {
 	PMWC_SET_TG_MEMORY = 15,	/* u32 index, u32 length */
 	PMWC_DISPATCH_THREADS = 20,	/* u64 grid w h d, u64 threadgroup w h d */
 	PMWC_DISPATCH_TGROUPS = 21,	/* u64 threadgroups w h d, u64 threadgroup w h d */
+	PMWC_DISPATCH_INDIRECT = 22, /* u64 buffer, u64 offset, u64 threadgroup w h d */
 	PMWC_SET_RENDER_PSO = 30,	/* u64 pso */
 	PMWC_SET_VIEWPORT = 31,	/* 6 doubles */
 	PMWC_SET_SCISSOR = 32,	/* 4 u64 */
@@ -70,6 +75,10 @@ enum pmw_cmd_code {
 	PMWC_SET_DEPTH_CLIP = 46, /* u32 MTLDepthClipMode */
 	PMWC_COPY_TEXTURE = 47,	/* u64 src, u64 dst: every slice and level the two share */
 	PMWC_GEN_MIPMAPS = 48,	/* u64 texture */
+	PMWC_DRAW_INDIRECT = 49, /* u32 primitive, u32 pad, u64 buffer, u64 offset */
+	PMWC_DRAW_INDEXED_INDIRECT = 50, /* u32 primitive, u32 indexType, u64 indexBuffer, u64 indexOffset, u64 buffer, u64 offset */
+	PMWC_SET_LINE_WIDTH = 51, /* f32 */
+	PMWC_USE_RESOURCE = 52,	/* u32 encoder (0 compute, 1 render), u32 MTLResourceUsage, u32 MTLRenderStages, u32 texture?, u64 handle */
 };
 
 /* PMWC_RENDER_BEGIN: the attachments of the pass */
