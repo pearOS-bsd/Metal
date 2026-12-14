@@ -188,7 +188,7 @@ int main(void)
 		safe.fastMathEnabled = NO;
 		safe.languageVersion = MTLLanguageVersion2_4;
 		l = compile(@"safe", @"#include <metal_stdlib>\nusing namespace metal;\nkernel void k(device float *o [[buffer(0)]], const device float *in [[buffer(1)]], uint i [[thread_position_in_grid]])\n"
-			     "{ float x = in[i] / 0.0f; o[i] = float(__METAL_VERSION__) + (isinf(x) ? 1.0f : 0.0f) + (isnan(in[i] - in[i] + 0.0f/0.0f) ? 0.5f : 0.0f); }\n", safe);
+			     "{ float x = (in[i] + 1.0f) / (in[i] - in[i]); o[i] = float(__METAL_VERSION__) + (isinf(x) ? 1.0f : 0.0f) + (isnan(in[i] - in[i] + 0.0f/0.0f) ? 0.5f : 0.0f); }\n", safe);
 		if (l) print_floats("safe math", run(@"safe", l, @"k", 8, in, nil), 8);
 
 		/* errors */

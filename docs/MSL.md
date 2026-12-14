@@ -16,6 +16,7 @@ On a Mac, Metal.framework sends source to `MTLCompilerService`, a process of its
 * **Tests:** `tests/msl/probe.py SOCKET tests/msl/ops.metal` on FreeBSD (no Mac stack): every kernel of texture, SIMD-group, atomic, math, integer and pack operations must make a pipeline (14 of 14 on 2026-12-14, lavapipe).  `tests/msl.m`, the same program on a Mac (CI) and on pearOS.  `tests/features`, `tests/objects`, `tests/state`, `tests/nocopy` pass on pearOS with their shaders compiled from source.
 
 ## Limits
+* A division by a literal zero (`x / 0.0f`) with safe math does not give infinity on pearOS: `metal2vulkan` (seen on lavapipe, 2026-12-14) returns other bits, with the same AIR a runtime zero divisor gives infinity as on a Mac.  To be fixed in `metal2vulkan`.
 * The standard library is the one of `reef-msl`, not Apple's: a program that uses a function or type it lacks does not compile (for example `mad24` of vectors).
 * A function of that library that `tests/msl/ops.metal` does not call may still be written in a form `metal2vulkan` does not read: the pipeline then fails with `UnknownIntrinsic` or `DeclaredSignatureMismatch`, naming it.  Add it to `ops.metal` with the fix.  Ray tracing, mesh shaders, imageblocks, sparse textures and indirect command encoding in shaders were not tried.
 * Sources that are known to crash the front end (`reef-src/docs/METAL.md`): `[[function_constant]]` on a parameter or a struct member, an AIR function declared again with another type.  The compiler then ends with a signal, and the program gets a compile error.
