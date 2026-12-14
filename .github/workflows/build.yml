@@ -11,14 +11,30 @@ jobs:
         run: sh driver/build.sh "$RUNNER_TEMP/out"
       - name: tests build
         run: |
-          for t in compute render nocopy state features objects; do
+          for t in compute render nocopy state features objects msl; do
             clang -arch x86_64 -fobjc-arc -framework Foundation -framework Metal "tests/$t.m" -o "$RUNNER_TEMP/$t"
           done
           clang -arch x86_64 -framework Foundation -framework Metal tools/apisurface/apisurface.c -o "$RUNNER_TEMP/apisurface"
       - name: tests run (Apple's Metal)
         run: |
-          for t in nocopy state features objects; do
+          for t in nocopy state features objects msl; do
             "$RUNNER_TEMP/$t" > "$RUNNER_TEMP/$t.log" 2>&1 && code=0 || code=$?
             cat "$RUNNER_TEMP/$t.log"
             if grep -q "device (none)" "$RUNNER_TEMP/$t.log"; then echo "::notice::this runner has no Metal device: $t not run"; elif [ $code != 0 ]; then exit $code; fi
           done
+      # the Mach-O test, to run on a pearOS machine (which has no Apple compiler)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests-x86_64
+          path: ${{ runner.temp }}/msl
+  compiler:
+    # pear-msl (the Metal Shading Language compiler, compiler/) on FreeBSD with llvm19: builds, compiles a program, reports an error as one
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.3"
+          usesh: true
+          prepare: pkg install -y llvm19
+          run: sh compiler/smoke.sh /tmp/msl-out

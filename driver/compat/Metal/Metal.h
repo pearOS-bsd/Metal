@@ -88,6 +88,7 @@ extern NSString *const MTLCommandBufferErrorDomain;
 @protocol MTLBlitCommandEncoder <MTLCommandEncoder> @end
 @protocol MTLLogContainer <NSObject> @end
 typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
+typedef void (^MTLNewLibraryCompletionHandler)(id<MTLLibrary>, NSError *);
 typedef id MTLAutoreleasedComputePipelineReflection;
 typedef id MTLAutoreleasedRenderPipelineReflection;
 typedef void (^MTLNewRenderPipelineStateCompletionHandler)(id<MTLRenderPipelineState>, NSError *);
@@ -154,7 +155,9 @@ typedef void (^MTLNewComputePipelineStateCompletionHandler)(id<MTLComputePipelin
 @end
 @interface MTLSharedEventListener : NSObject @property(readonly) dispatch_queue_t dispatchQueue; @end
 @interface MTLSharedEventHandle : NSObject @end
-@interface MTLCompileOptions : NSObject <NSCopying> @end
+@interface MTLCompileOptions : NSObject <NSCopying>
+@property(copy) NSDictionary *preprocessorMacros; @property BOOL fastMathEnabled; @property NSInteger mathMode; @property NSUInteger languageVersion; @property NSInteger libraryType;
+@end
 @interface MTLComputePassDescriptor : NSObject <NSCopying> @end
 @interface MTLBlitPassDescriptor : NSObject <NSCopying> @end
 #endif

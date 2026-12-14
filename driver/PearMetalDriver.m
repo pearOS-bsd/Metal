@@ -83,6 +83,7 @@ static uint32_t pmw_send(uint32_t op, const void *body, size_t len, NSData **ans
 static uint64_t pmw_u64(NSData *d, size_t off) { uint64_t v = 0; if (d.length >= off + 8) memcpy(&v, (const char *)d.bytes + off, 8); return v; }
 static uint32_t pmw_u32(NSData *d, size_t off) { uint32_t v = 0; if (d.length >= off + 4) memcpy(&v, (const char *)d.bytes + off, 4); return v; }
 static void pmw_release(uint64_t h) { if (h && pmw_fd >= 0) pmw_send(PMW_RELEASE, &h, 8, NULL, ^(uint32_t st, NSData *a) { (void)st; (void)a; }); }
+static NSError *pmw_library_error(NSInteger code, NSString *text) { return [NSError errorWithDomain:@"MTLLibraryErrorDomain" code:code userInfo:@{ NSLocalizedDescriptionKey: text ? text : @"" }]; }
 static NSError *pmw_error(NSString *what, NSData *a) { return [NSError errorWithDomain:@"MTLLibraryErrorDomain" code:3 userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:@"%@: %@", what, a ? [[[NSString alloc] initWithData:a encoding:NSUTF8StringEncoding] autorelease] : @"no Vulkan helper"] }]; }
 
 /* Apple's classes in Metal.framework, found at run time (the bundle is linked with -undefined dynamic_lookup) */
@@ -830,15 +831,63 @@ static void pear_listener_hook(void);
 	t->_surface = (IOSurfaceRef)CFRetain(surface); t->_plane = plane;
 	return t;
 }
+/* a library's reply: u64 handle first, the function names from `at` on */
+- (id<MTLLibrary>)pear_libraryWithAnswer:(NSData *)a namesAt:(size_t)at
+{
+	PearMTLLibrary *l = [[PearMTLLibrary alloc] init]; l->_device = self; l->_h = pmw_u64(a, 0);
+	NSMutableArray *names = [NSMutableArray array]; const char *p = (const char *)a.bytes + at, *end = (const char *)a.bytes + a.length;
+	while (p < end) { size_t k = strnlen(p, (size_t)(end - p)); if (k) [names addObject:[[[NSString alloc] initWithBytes:p length:k encoding:NSUTF8StringEncoding] autorelease]]; p += k + 1; }
+	l->_names = [names copy];
+	return l;
+}
 - (id<MTLLibrary>)pear_libraryWithBytes:(const void *)b length:(size_t)n error:(NSError **)e
 {
 	NSData *a = nil;
 	if (pmw_send(PMW_LIBRARY_NEW, b, n, &a, nil) != 0) { if (e) *e = pmw_error(@"library", a); return nil; }
-	PearMTLLibrary *l = [[PearMTLLibrary alloc] init]; l->_device = self; l->_h = pmw_u64(a, 0);
-	NSMutableArray *names = [NSMutableArray array]; const char *p = (const char *)a.bytes + 8, *end = (const char *)a.bytes + a.length;
-	while (p < end) { size_t k = strnlen(p, (size_t)(end - p)); if (k) [names addObject:[[[NSString alloc] initWithBytes:p length:k encoding:NSUTF8StringEncoding] autorelease]]; p += k + 1; }
-	l->_names = [names copy];
-	return l;
+	return [self pear_libraryWithAnswer:a namesAt:8];
+}
+/* Metal Shading Language: the helper has pear-msl compile it (compiler/, PMW_LIBRARY_SOURCE).  The errors are the Mac's: MTLLibraryErrorDomain, compile failure 3 with the compiler's
+ * diagnostics as the description; a library with warnings comes with an error of code 4 (compile warning). */
+- (id<MTLLibrary>)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)o error:(NSError **)e
+{
+	if (e) *e = nil;
+	if (o && [o respondsToSelector:@selector(libraryType)] && o.libraryType != MTLLibraryTypeExecutable) {
+		if (e) *e = pmw_library_error(1, @"dynamic libraries are not supported");
+		return nil;
+	}
+	uint32_t head[3] = { o ? (uint32_t)o.languageVersion : 0, 0, 0 };
+	/* macOS 15 has mathMode (0: safe) in place of fastMathEnabled */
+	if (o && ([o respondsToSelector:@selector(mathMode)] ? o.mathMode == 0 : !o.fastMathEnabled)) head[1] |= 1;
+	NSDictionary *macros = o.preprocessorMacros;
+	head[2] = (uint32_t)macros.count;
+	NSMutableData *q = [NSMutableData dataWithBytes:head length:sizeof head];
+	for (NSString *name in macros) {
+		const char *m = [NSString stringWithFormat:@"%@=%@", name, [macros objectForKey:name]].UTF8String;
+		[q appendBytes:m length:strlen(m) + 1];
+	}
+	[q appendData:[source dataUsingEncoding:NSUTF8StringEncoding]];
+	NSData *a = nil;
+	if (pmw_send(PMW_LIBRARY_SOURCE, q.bytes, q.length, &a, nil) != 0) {
+		if (e) *e = pmw_library_error(3, a ? [[[NSString alloc] initWithData:a encoding:NSUTF8StringEncoding] autorelease] : @"no Vulkan helper");
+		return nil;
+	}
+	size_t warnings = pmw_u32(a, 8);
+	if (12 + warnings > a.length) warnings = 0;
+	if (warnings && e) *e = pmw_library_error(4, [[[NSString alloc] initWithBytes:(const char *)a.bytes + 12 length:warnings encoding:NSUTF8StringEncoding] autorelease]);
+	return [self pear_libraryWithAnswer:a namesAt:12 + warnings];
+}
+- (void)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)o completionHandler:(MTLNewLibraryCompletionHandler)h
+{
+	NSString *s = [[source copy] autorelease];
+	MTLCompileOptions *options = [[o copy] autorelease];
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+		NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+		NSError *error = nil;
+		id<MTLLibrary> l = [self newLibraryWithSource:s options:options error:&error];
+		h(l, error);
+		[l release];
+		[pool drain];
+	});
 }
 - (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError **)e
 {

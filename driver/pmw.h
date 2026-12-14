@@ -29,6 +29,8 @@ enum pmw_op {
 	PMW_TEXTURE_VIEW_FULL = 17, /* u64 texture, u32 format, u32 type, u32 has swizzle, u32 r g b a, u64 level, levels, slice, slices -> u64 handle, u64 resource id */
 	PMW_LIBRARY_NEW = 20,	/* the metallib (or AIR bitcode) bytes -> u64 handle, then the function names (NUL-separated) */
 	PMW_LIBRARY_FILE = 22,	/* a metallib path (NUL-terminated) the helper reads itself (a system library such as QuartzCore's, for a native client) -> as PMW_LIBRARY_NEW */
+	PMW_LIBRARY_SOURCE = 23, /* Metal Shading Language (newLibraryWithSource:): u32 MTLLanguageVersion (0: newest), u32 flags (1: no fast math), u32 n, n x "NAME=VALUE" (NUL-terminated), the source (the rest)
+				  * -> u64 handle, u32 length of the compiler's warnings, the warnings, the function names (NUL-separated); a failure's error text is the compiler's diagnostics */
 	PMW_FUNCTION_NEW = 21,	/* u64 library, name (NUL-terminated) -> u64 handle, u32 function type (MTLFunctionType) */
 	PMW_COMPUTE_PSO_NEW = 30, /* u64 function -> u64 handle, u32 maxTotalThreadsPerThreadgroup, u32 threadExecutionWidth, u32 static threadgroup memory */
 	PMW_RENDER_PSO_NEW = 31,  /* pmw_render_desc [, u32 n, n x {u32 attribute, MTLVertexFormat, offset, buffer}, u32 m, m x {u32 buffer, stride, MTLVertexStepFunction, step rate}] -> u64 handle */
