@@ -847,7 +847,7 @@ static void pear_listener_hook(void);
 	return [self pear_libraryWithAnswer:a namesAt:8];
 }
 /* Metal Shading Language: the helper has pear-msl compile it (compiler/, PMW_LIBRARY_SOURCE).  The errors are the Mac's: MTLLibraryErrorDomain, compile failure 3 with the compiler's
- * diagnostics as the description; a library with warnings comes with an error of code 4 (compile warning). */
+ * diagnostics as the description. */
 - (id<MTLLibrary>)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)o error:(NSError **)e
 {
 	if (e) *e = nil;
@@ -856,8 +856,8 @@ static void pear_listener_hook(void);
 		return nil;
 	}
 	uint32_t head[3] = { o ? (uint32_t)o.languageVersion : 0, 0, 0 };
-	/* macOS 15 has mathMode (0: safe) in place of fastMathEnabled */
-	if (o && ([o respondsToSelector:@selector(mathMode)] ? o.mathMode == 0 : !o.fastMathEnabled)) head[1] |= 1;
+	/* either says it: macOS 15 added mathMode (0: safe), and setting fastMathEnabled = NO does not have to change what it answers */
+	if (o && (!o.fastMathEnabled || ([o respondsToSelector:@selector(mathMode)] && o.mathMode == 0))) head[1] |= 1;
 	NSDictionary *macros = o.preprocessorMacros;
 	head[2] = (uint32_t)macros.count;
 	NSMutableData *q = [NSMutableData dataWithBytes:head length:sizeof head];
@@ -871,9 +871,9 @@ static void pear_listener_hook(void);
 		if (e) *e = pmw_library_error(3, a ? [[[NSString alloc] initWithData:a encoding:NSUTF8StringEncoding] autorelease] : @"no Vulkan helper");
 		return nil;
 	}
+	/* a library with warnings comes without an error, as on the Mac (measured on macOS 15: a #warning leaves the error nil) */
 	size_t warnings = pmw_u32(a, 8);
 	if (12 + warnings > a.length) warnings = 0;
-	if (warnings && e) *e = pmw_library_error(4, [[[NSString alloc] initWithBytes:(const char *)a.bytes + 12 length:warnings encoding:NSUTF8StringEncoding] autorelease]);
 	return [self pear_libraryWithAnswer:a namesAt:12 + warnings];
 }
 - (void)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)o completionHandler:(MTLNewLibraryCompletionHandler)h

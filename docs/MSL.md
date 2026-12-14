@@ -12,7 +12,7 @@ On a Mac, Metal.framework sends source to `MTLCompilerService`, a process of its
 * **Versions:** clang 19 writes LLVM 19 bitcode with opaque pointers; the reader of `metal2vulkan` (`metal2vulkan-air`, its own, not LLVM) takes it as it takes Apple's typed-pointer bitcode.  No container is made: the helper loads bare AIR.
 * **Install:** `pear-msl` beside `pear-metal-helper` (`/usr/local/libexec`); `PEAR_MSL` names another path.  clang is linked statically (about 36 MB stripped); `libLLVM.so.19.1` is the one Mesa needs anyway.
 * **Options:** `languageVersion`, `preprocessorMacros`, `fastMathEnabled` / `mathMode`.  `libraryType` dynamic answers `MTLLibraryErrorUnsupported`.  `installName`, `libraries`, `preserveInvariance`, `optimizationLevel`, `mathFloatingPointFunctions`, `compileSymbolVisibility`, `maxTotalThreadsPerThreadgroup` are ignored.
-* **Errors:** `MTLLibraryErrorDomain`, code 3 (compile failure) with clang's diagnostics (`program_source:LINE:COL: error: ...`) as the description; warnings give a library and an error of code 4.
+* **Errors:** `MTLLibraryErrorDomain`, code 3 (compile failure) with clang's diagnostics (`program_source:LINE:COL: error: ...`) as the description.  A program with warnings gives a library and no error, as measured on a Mac (macOS 15).
 * **Tests:** `tests/msl/probe.py SOCKET tests/msl/ops.metal` on FreeBSD (no Mac stack): every kernel of texture, SIMD-group, atomic, math, integer and pack operations must make a pipeline (14 of 14 on 2026-12-14, lavapipe).  `tests/msl.m`, the same program on a Mac (CI) and on pearOS.  `tests/features`, `tests/objects`, `tests/state`, `tests/nocopy` pass on pearOS with their shaders compiled from source.
 
 ## Limits
