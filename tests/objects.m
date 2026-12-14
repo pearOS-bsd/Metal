@@ -124,6 +124,11 @@ int main(int argc, char **argv)
 		id<MTLTexture> nc = [(id)dev respondsToSelector:sel] ? ((id (*)(id, SEL, void *, NSUInteger, id, id))objc_msgSend)(dev, sel, mem, 16384, nd, nil) : nil;
 		uint32_t p11 = 0; if (nc) [nc getBytes:&p11 bytesPerRow:4 fromRegion:MTLRegionMake2D(1, 1, 1, 1) mipmapLevel:0];
 		printf("objects: no-copy texture from the device (SPI): %s, pixel %08x\n", nc ? "made" : "nil", p11);
+		/* how the rows are laid: the same 64 x 64 pixels over twice the length, with a mark at pixel 1,1 of rows of 256 bytes and another of rows of 512 */
+		{ void *m2 = NULL; posix_memalign(&m2, page, 2 * len); memset(m2, 0, 2 * len); ((uint32_t *)m2)[65] = 0xff000100u; ((uint32_t *)m2)[129] = 0xff000200u;
+		  id<MTLTexture> t2 = [(id)dev respondsToSelector:sel] ? ((id (*)(id, SEL, void *, NSUInteger, id, id))objc_msgSend)(dev, sel, m2, 32768, nd, nil) : nil;
+		  uint32_t q = 0; if (t2) [t2 getBytes:&q bytesPerRow:4 fromRegion:MTLRegionMake2D(1, 1, 1, 1) mipmapLevel:0];
+		  printf("objects: no-copy texture of 64 x 64 over 32768 bytes: %s, pixel 1,1 %08x (%s)\n", t2 ? "made" : "nil", q, q == 0xff000100u ? "rows of width x 4" : q == 0xff000200u ? "rows of length / height" : "other"); }
 
 		id<MTLLibrary> src = [dev newLibraryWithSource:@"kernel void k() {}" options:nil error:&e];
 		printf("objects: newLibraryWithSource: %s\n", src ? "a library" : e.localizedDescription.UTF8String);
