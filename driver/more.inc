@@ -385,7 +385,7 @@ static uint64_t pear_memsize(void)
 - (BOOL)supportsPlacementSparse { return NO; }
 - (BOOL)supportsPrimitiveMotionBlur { return NO; }
 - (BOOL)supportsFunctionPointers { return YES; }	/* compute: function handles and visible function tables (the helper's metal2vulkan-runtime) */
-- (BOOL)supportsFunctionPointersFromRender { return NO; }
+- (BOOL)supportsFunctionPointersFromRender { return YES; }	/* vertex and fragment stages too */
 - (BOOL)supportsDynamicLibraries { return NO; }	/* the base class says yes; newDynamicLibrary: is not implemented */
 - (uint64_t)recommendedMaxWorkingSetSize { return pear_memsize() / 4 * 3; }
 - (uint64_t)sharedMemorySize { return pear_memsize(); }
@@ -571,21 +571,21 @@ static NSRange pear_icb_range(id<MTLBuffer> b, NSUInteger off)
 
 /* ---- function handles and visible function tables (compute): the table's words live in the helper (docs/HELPER-PROTOCOL.md, PMW_VFT_*) ---- */
 @interface PearMTLFunctionHandle : NSObject <MTLFunctionHandle>
-{ @public PearMTLComputePipelineState *_pso; NSString *_name; uint64_t _h; MTLFunctionType _type; }
+{ @public id _pso; id<MTLDevice> _dev; NSString *_name; uint64_t _h; MTLFunctionType _type; }
 @end
 @implementation PearMTLFunctionHandle
 - (void)dealloc { pmw_release(_h); [_pso release]; [_name release]; [super dealloc]; }
 - (MTLFunctionType)functionType { return _type; }
 - (NSString *)name { return _name; }
-- (id<MTLDevice>)device { return _pso->_device; }
+- (id<MTLDevice>)device { return _dev; }
 @end
 
 @interface PearMTLVisibleFunctionTable : NSObject <MTLVisibleFunctionTable>
-{ @public PearMTLComputePipelineState *_pso; NSString *_label; uint64_t _h, _rid, _alloc; NSUInteger _count; NSMutableArray *_held; }
+{ @public id _pso; id<MTLDevice> _dev; NSString *_label; uint64_t _h, _rid, _alloc; NSUInteger _count; NSMutableArray *_held; }
 @end
 @implementation PearMTLVisibleFunctionTable
 - (void)dealloc { pmw_release(_h); [_pso release]; [_label release]; [_held release]; [super dealloc]; }
-- (id<MTLDevice>)device { return _pso->_device; }
+- (id<MTLDevice>)device { return _dev; }
 - (NSString *)label { return _label; }
 - (void)setLabel:(NSString *)l { [_label release]; _label = [l copy]; }
 - (MTLResourceOptions)resourceOptions { return 512; }
@@ -618,14 +618,14 @@ static NSRange pear_icb_range(id<MTLBuffer> b, NSUInteger off)
 	if (![(id)f isKindOfClass:[PearMTLFunction class]]) return nil;
 	uint64_t q[2] = { _h, ((PearMTLFunction *)f)->_h }; NSData *a = nil;
 	if (pmw_send(PMW_FUNCTION_HANDLE, q, sizeof q, &a, nil) != 0 || !pmw_u32(a, 0)) return nil;
-	PearMTLFunctionHandle *h = [[PearMTLFunctionHandle alloc] init]; h->_pso = [self retain]; h->_h = pmw_u64(a, 4); h->_name = [((PearMTLFunction *)f)->_name copy]; h->_type = ((PearMTLFunction *)f)->_type;
+	PearMTLFunctionHandle *h = [[PearMTLFunctionHandle alloc] init]; h->_pso = [self retain]; h->_dev = _device; h->_h = pmw_u64(a, 4); h->_name = [((PearMTLFunction *)f)->_name copy]; h->_type = ((PearMTLFunction *)f)->_type;
 	return [h autorelease];
 }
 - (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)d
 {
 	uint64_t q[2] = { _h, d.functionCount }; NSData *a = nil;
 	if (pmw_send(PMW_VFT_NEW, q, sizeof q, &a, nil) != 0) return nil;
-	PearMTLVisibleFunctionTable *t = [[PearMTLVisibleFunctionTable alloc] init]; t->_pso = [self retain]; t->_h = pmw_u64(a, 0); t->_rid = pmw_u64(a, 8); t->_alloc = pmw_u64(a, 16);
+	PearMTLVisibleFunctionTable *t = [[PearMTLVisibleFunctionTable alloc] init]; t->_pso = [self retain]; t->_dev = _device; t->_h = pmw_u64(a, 0); t->_rid = pmw_u64(a, 8); t->_alloc = pmw_u64(a, 16);
 	t->_count = d.functionCount; t->_held = [[NSMutableArray alloc] init];
 	return t;
 }
@@ -637,4 +637,35 @@ static NSRange pear_icb_range(id<MTLBuffer> b, NSUInteger off)
 	[_cb pear_keep:t]; struct { uint32_t st, idx; uint64_t h; } a = { 0, (uint32_t)i, t ? ((PearMTLVisibleFunctionTable *)t)->_h : 0 }; pmw_rec(_cb->_list, PMWC_SET_VFT, &a, sizeof a);
 }
 - (void)setVisibleFunctionTables:(const id<MTLVisibleFunctionTable> *)ts withBufferRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self setVisibleFunctionTable:ts[k] atBufferIndex:r.location + k]; }
+@end
+
+/* the render stages of a render pipeline: functionHandleWithFunction:stage: and newVisibleFunctionTableWithDescriptor:stage: (one stage: vertex 1 or fragment 2) */
+@implementation PearMTLRenderPipelineState (PearTables)
+- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)f stage:(NSUInteger)stage
+{
+	if (![(id)f isKindOfClass:[PearMTLFunction class]]) return nil;
+	struct { uint64_t p, f; uint32_t st; } q = { _h, ((PearMTLFunction *)f)->_h, (uint32_t)stage }; NSData *a = nil;
+	if (pmw_send(PMW_FUNCTION_HANDLE, &q, 20, &a, nil) != 0 || !pmw_u32(a, 0)) return nil;
+	PearMTLFunctionHandle *h = [[PearMTLFunctionHandle alloc] init]; h->_pso = [self retain]; h->_dev = _device; h->_h = pmw_u64(a, 4); h->_name = [((PearMTLFunction *)f)->_name copy]; h->_type = ((PearMTLFunction *)f)->_type;
+	return [h autorelease];
+}
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)d stage:(NSUInteger)stage
+{
+	struct { uint64_t p, n; uint32_t st; } q = { _h, d.functionCount, (uint32_t)stage }; NSData *a = nil;
+	if (pmw_send(PMW_VFT_NEW, &q, 20, &a, nil) != 0) return nil;
+	PearMTLVisibleFunctionTable *t = [[PearMTLVisibleFunctionTable alloc] init]; t->_pso = [self retain]; t->_dev = _device; t->_h = pmw_u64(a, 0); t->_rid = pmw_u64(a, 8); t->_alloc = pmw_u64(a, 16);
+	t->_count = d.functionCount; t->_held = [[NSMutableArray alloc] init];
+	return t;
+}
+@end
+
+@implementation PearMTLRenderCommandEncoder (PearTables)
+- (void)pear_vft:(id<MTLVisibleFunctionTable>)t index:(NSUInteger)i stage:(uint32_t)st
+{
+	[_cb pear_keep:t]; struct { uint32_t st, idx; uint64_t h; } a = { st, (uint32_t)i, t ? ((PearMTLVisibleFunctionTable *)t)->_h : 0 }; pmw_rec(_l, PMWC_SET_VFT, &a, sizeof a);
+}
+- (void)setVertexVisibleFunctionTable:(id<MTLVisibleFunctionTable>)t atBufferIndex:(NSUInteger)i { [self pear_vft:t index:i stage:1]; }
+- (void)setFragmentVisibleFunctionTable:(id<MTLVisibleFunctionTable>)t atBufferIndex:(NSUInteger)i { [self pear_vft:t index:i stage:2]; }
+- (void)setVertexVisibleFunctionTables:(const id<MTLVisibleFunctionTable> *)ts withBufferRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self pear_vft:ts[k] index:r.location + k stage:1]; }
+- (void)setFragmentVisibleFunctionTables:(const id<MTLVisibleFunctionTable> *)ts withBufferRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self pear_vft:ts[k] index:r.location + k stage:2]; }
 @end
