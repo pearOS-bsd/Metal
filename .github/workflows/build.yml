@@ -11,13 +11,13 @@ jobs:
         run: sh driver/build.sh "$RUNNER_TEMP/out"
       - name: tests build
         run: |
-          for t in compute render nocopy state features objects msl parallel archive counters; do
+          for t in compute render nocopy state features objects msl parallel archive counters raster; do
             clang -arch x86_64 -fobjc-arc -framework Foundation -framework Metal "tests/$t.m" -o "$RUNNER_TEMP/$t"
           done
           clang -arch x86_64 -framework Foundation -framework Metal tools/apisurface/apisurface.c -o "$RUNNER_TEMP/apisurface"
       - name: tests run (Apple's Metal)
         run: |
-          for t in nocopy state features objects msl parallel archive counters; do
+          for t in nocopy state features objects msl parallel archive counters raster; do
             "$RUNNER_TEMP/$t" > "$RUNNER_TEMP/$t.log" 2>&1 && code=0 || code=$?
             cat "$RUNNER_TEMP/$t.log"
             if grep -q "device (none)" "$RUNNER_TEMP/$t.log"; then echo "::notice::this runner has no Metal device: $t not run"; elif [ $code != 0 ]; then exit $code; fi
@@ -38,6 +38,7 @@ jobs:
             ${{ runner.temp }}/parallel
             ${{ runner.temp }}/archive
             ${{ runner.temp }}/counters
+            ${{ runner.temp }}/raster
   compiler:
     # pear-msl (the Metal Shading Language compiler, compiler/) on FreeBSD with llvm19: builds, compiles a program, reports an error as one
     runs-on: ubuntu-latest
