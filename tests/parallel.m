@@ -45,7 +45,7 @@ int main(void)
 		id<MTLCommandQueue> q = [dev newCommandQueue];
 		id<MTLCommandBuffer> cb = [q commandBuffer];
 		id<MTLParallelRenderCommandEncoder> par = [cb parallelRenderCommandEncoderWithDescriptor:rp];
-		float red[4] = { 1, 0, 0, 1 }, green[4] = { 0, 1, 0, 1 }, blue[4] = { 0, 0, 1, 1 };
+		static const float red[4] = { 1, 0, 0, 1 }, green[4] = { 0, 1, 0, 1 }, blue[4] = { 0, 0, 1, 1 };
 		/* three sub-encoders, made in this order; the third is filled first, the second on another thread.  The pass draws them first, second, third:
 		 * columns 0-4 red, 3-5 green (over the red), 4-7 blue (over both) */
 		id<MTLRenderCommandEncoder> s1 = [par renderCommandEncoder], s2 = [par renderCommandEncoder], s3 = [par renderCommandEncoder];
