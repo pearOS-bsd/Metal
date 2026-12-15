@@ -21,6 +21,8 @@ int main(void)
 		id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
 		printf("functiontable: device %s\n", dev ? dev.name.UTF8String : "(none)");
 		if (!dev) return 1;
+		/* Apple's paravirtual device (the CI runners) has no function pointers: its pipeline states assert "Driver needs to override this" */
+		if (![dev supportsFunctionPointers]) { printf("functiontable: this device does not support function pointers\n"); return 0; }
 		NSError *e = nil;
 		id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&e];
 		if (!lib) { printf("functiontable: library: %s\n", e.localizedDescription.UTF8String); return 1; }
