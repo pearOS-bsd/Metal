@@ -2,6 +2,10 @@
  * Build on a Mac: clang -fobjc-arc -framework Foundation -framework Metal tests/icb.m -o icb */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+
+extern char **environ;
 
 static NSString *const src = @"#include <metal_stdlib>\nusing namespace metal;\n"
 	"struct V { float4 pos [[position]]; float4 color; };\n"
@@ -13,10 +17,23 @@ static NSString *const src = @"#include <metal_stdlib>\nusing namespace metal;\n
 enum { S = 8 };
 #define RGBA(r, g, b, a) ((uint32_t)(r) | (uint32_t)(g) << 8 | (uint32_t)(b) << 16 | (uint32_t)(a) << 24)
 
-int main(void)
+/* one way of making a buffer, in a process of its own: a device that cannot make one may abort in Metal instead of answering nil */
+static void probe(int variant)
+{
+	id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+	MTLIndirectCommandBufferDescriptor *d = [MTLIndirectCommandBufferDescriptor new];
+	d.commandTypes = variant == 3 ? MTLIndirectCommandTypeConcurrentDispatch : MTLIndirectCommandTypeDraw;
+	d.inheritPipelineState = variant == 2; d.inheritBuffers = variant == 2; d.maxVertexBufferBindCount = 2; d.maxKernelBufferBindCount = 1;
+	id<MTLIndirectCommandBuffer> b = [dev newIndirectCommandBufferWithDescriptor:d maxCommandCount:variant == 4 ? 0 : 4
+		options:variant == 1 ? MTLResourceStorageModeShared : MTLResourceStorageModePrivate];
+	printf("%s", b ? "made" : "nil");
+}
+
+int main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
-	int bad = 0;
+	if (argc > 2 && !strcmp(argv[1], "probe")) { probe(atoi(argv[2])); return 0; }
+	int bad = 0, works = 0;
 	@autoreleasepool {
 		id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
 		printf("icb: device %s\n", dev ? dev.name.UTF8String : "(none)");
@@ -34,6 +51,18 @@ int main(void)
 		id<MTLRenderPipelineState> plain = [dev newRenderPipelineStateWithDescriptor:pd error:&e];
 		printf("icb: plain pipeline supports indirect command buffers: %s\n", plain.supportIndirectCommandBuffers ? "yes" : "no");
 
+		static const char *names[] = { "draw, private", "draw, shared", "draw, inherited state", "dispatch, private", "no commands" };
+		for (int v = 0; v < 5; v++) {
+			char num[8]; snprintf(num, sizeof num, "%d", v); char *args[] = { argv[0], "probe", num, NULL };
+			int fds[2]; pipe(fds);
+			posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa); posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+			pid_t pid; int st = 0; char out[16] = "";
+			if (posix_spawn(&pid, argv[0], &fa, NULL, args, environ) == 0) { close(fds[1]); ssize_t n = read(fds[0], out, sizeof out - 1); if (n > 0) out[n] = 0; waitpid(pid, &st, 0); }
+			close(fds[0]);
+			printf("icb: %s: %s\n", names[v], WIFEXITED(st) && WEXITSTATUS(st) == 0 ? out : "the process died");
+			if (v == 0) works = WIFEXITED(st) && !strcmp(out, "made");
+		}
+		if (!works) { printf("icb: this device does not make indirect command buffers\n"); return 0; }
 		MTLIndirectCommandBufferDescriptor *id_ = [MTLIndirectCommandBufferDescriptor new];
 		id_.commandTypes = MTLIndirectCommandTypeDraw; id_.inheritPipelineState = NO; id_.inheritBuffers = NO;
 		id_.maxVertexBufferBindCount = 2; id_.maxFragmentBufferBindCount = 0;

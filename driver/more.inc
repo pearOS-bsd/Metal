@@ -445,3 +445,124 @@ NSError *pear_archive_miss(id desc, MTLPipelineOption o, NSString *key)
 	return a;
 }
 @end
+
+/* ---- indirect command buffers, filled on the CPU: a slot per command holds the helper records of that command (the ones an encoder would write), and an encoder
+ * that executes the buffer appends the slots of the range to its own list.  Commands written by a GPU function (a kernel that encodes into the buffer) are not
+ * implemented.  The resources a command names are held until the buffer is released ---- */
+@interface PearICBKeeper : NSObject { @public NSMutableSet *_keep; }
+@end
+@implementation PearICBKeeper
+- (instancetype)init { if ((self = [super init])) _keep = [[NSMutableSet alloc] init]; return self; }
+- (void)dealloc { [_keep release]; [super dealloc]; }
+- (void)pear_keep:(id)o { if (o) @synchronized(self) { [_keep addObject:o]; } }
+@end
+
+@interface PearMTLIndirectCommandBuffer : NSObject <MTLIndirectCommandBuffer>
+{ @public id<MTLDevice> _device; NSString *_label; NSUInteger _size; BOOL _compute; NSMutableArray *_slots; PearICBKeeper *_keeper; MTLResourceOptions _options; }
+@end
+
+/* what a render command of the buffer does: the same records as the render encoder, which writes them into the slot of the command */
+@interface PearMTLIndirectRenderCommand : NSObject <MTLIndirectRenderCommand>
+{ @public PearMTLRenderCommandEncoder *_e; NSMutableData *_slot; }
+@end
+@implementation PearMTLIndirectRenderCommand
+- (void)dealloc { [_e release]; [_slot release]; [super dealloc]; }
+- (void)setRenderPipelineState:(id<MTLRenderPipelineState>)p { [_e setRenderPipelineState:p]; }
+- (void)setVertexBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i { [_e setVertexBuffer:b offset:o atIndex:i]; }
+- (void)setFragmentBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i { [_e setFragmentBuffer:b offset:o atIndex:i]; }
+- (void)drawPrimitives:(MTLPrimitiveType)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)ic baseInstance:(NSUInteger)bi { [_e drawPrimitives:p vertexStart:s vertexCount:n instanceCount:ic baseInstance:bi]; }
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)p indexCount:(NSUInteger)n indexType:(MTLIndexType)t indexBuffer:(id<MTLBuffer>)ib indexBufferOffset:(NSUInteger)o instanceCount:(NSUInteger)ic baseVertex:(NSInteger)bv baseInstance:(NSUInteger)bi
+{ [_e drawIndexedPrimitives:p indexCount:n indexType:t indexBuffer:ib indexBufferOffset:o instanceCount:ic baseVertex:bv baseInstance:bi]; }
+- (void)reset { @synchronized(_slot) { [_slot setLength:0]; } }
+@end
+
+@interface PearMTLIndirectComputeCommand : NSObject <MTLIndirectComputeCommand>
+{ @public PearICBKeeper *_keeper; NSMutableData *_slot; }
+@end
+@implementation PearMTLIndirectComputeCommand
+- (void)dealloc { [_keeper release]; [_slot release]; [super dealloc]; }
+- (void)setComputePipelineState:(id<MTLComputePipelineState>)p { [_keeper pear_keep:p]; uint64_t h = ((PearMTLComputePipelineState *)p)->_h; pmw_rec(_slot, PMWC_SET_COMPUTE_PSO, &h, 8); }
+- (void)setKernelBuffer:(id<MTLBuffer>)b offset:(NSUInteger)off atIndex:(NSUInteger)i { [_keeper pear_keep:b]; struct { uint32_t st, idx; uint64_t h, off; } a = { 0, (uint32_t)i, b ? ((PearMTLBuffer *)b)->_h : 0, off }; pmw_rec(_slot, PMWC_SET_BUFFER, &a, sizeof a); }
+- (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i { uint32_t a[2] = { (uint32_t)i, (uint32_t)n }; pmw_rec(_slot, PMWC_SET_TG_MEMORY, a, 8); }
+- (void)concurrentDispatchThreadgroups:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { uint64_t a[6] = { g.width, g.height, g.depth, t.width, t.height, t.depth }; pmw_rec(_slot, PMWC_DISPATCH_TGROUPS, a, sizeof a); }
+- (void)concurrentDispatchThreads:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { uint64_t a[6] = { g.width, g.height, g.depth, t.width, t.height, t.depth }; pmw_rec(_slot, PMWC_DISPATCH_THREADS, a, sizeof a); }
+- (void)setBarrier {}
+- (void)clearBarrier {}
+- (void)setImageblockWidth:(NSUInteger)w height:(NSUInteger)h {}
+- (void)reset { @synchronized(_slot) { [_slot setLength:0]; } }
+@end
+
+@implementation PearMTLIndirectCommandBuffer
+- (void)dealloc { [_label release]; [_slots release]; [_keeper release]; [super dealloc]; }
+- (id<MTLDevice>)device { return _device; }
+- (NSString *)label { return _label; }
+- (void)setLabel:(NSString *)l { [_label release]; _label = [l copy]; }
+- (NSUInteger)size { return _size; }
+- (MTLResourceOptions)resourceOptions { return _options; }
+- (MTLStorageMode)storageMode { return (_options >> 4) & 15; }
+- (MTLCPUCacheMode)cpuCacheMode { return _options & 15; }
+- (MTLHazardTrackingMode)hazardTrackingMode { return (_options >> 8) & 3; }
+- (NSUInteger)allocatedSize { return _size * 64; }
+- (id<MTLHeap>)heap { return nil; }
+- (NSUInteger)heapOffset { return 0; }
+- (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)s { return 1; }
+- (void)makeAliasable {}
+- (BOOL)isAliasable { return NO; }
+- (MTLResourceID)gpuResourceID { MTLResourceID r; r._impl = (uint64_t)(uintptr_t)self; return r; }
+- (void)resetWithRange:(NSRange)r { for (NSUInteger i = r.location; i < r.location + r.length && i < _size; i++) { NSMutableData *s = _slots[i]; @synchronized(s) { [s setLength:0]; } } }
+- (id<MTLIndirectRenderCommand>)indirectRenderCommandAtIndex:(NSUInteger)i
+{
+	if (i >= _size || _compute) return nil;
+	PearMTLIndirectRenderCommand *c = [[[PearMTLIndirectRenderCommand alloc] init] autorelease];
+	c->_slot = [_slots[i] retain];
+	PearMTLRenderCommandEncoder *e = [[PearMTLRenderCommandEncoder alloc] init];
+	e->_cb = (PearMTLCommandBuffer *)_keeper; e->_own = [c->_slot retain]; e->_l = c->_slot; e->_wind = MTLWindingClockwise;
+	c->_e = e;
+	return c;
+}
+- (id<MTLIndirectComputeCommand>)indirectComputeCommandAtIndex:(NSUInteger)i
+{
+	if (i >= _size || !_compute) return nil;
+	PearMTLIndirectComputeCommand *c = [[[PearMTLIndirectComputeCommand alloc] init] autorelease];
+	c->_slot = [_slots[i] retain]; c->_keeper = [_keeper retain];
+	return c;
+}
+/* the records of the range, for an encoder to append to its list; the resources of the buffer are kept by the command buffer */
+- (void)pear_appendRange:(NSRange)r to:(NSMutableData *)l keep:(PearMTLCommandBuffer *)cb
+{
+	[cb pear_keep:self];
+	@synchronized(_keeper) { for (id o in _keeper->_keep) [cb pear_keep:o]; }
+	for (NSUInteger i = r.location; i < r.location + r.length && i < _size; i++) { NSMutableData *s = _slots[i]; @synchronized(s) { [l appendData:s]; } }
+}
+@end
+
+/* the range an indirect buffer holds (location and length, 32 bits each), read when the command is encoded: it has to be a buffer the CPU can read */
+static NSRange pear_icb_range(id<MTLBuffer> b, NSUInteger off)
+{
+	const uint32_t *p = (const uint32_t *)[(id)b contents];
+	if (!p) { say("PearMetalDriver: an execution range in a buffer the CPU cannot read is not implemented\n"); return NSMakeRange(0, 0); }
+	p = (const uint32_t *)((const char *)p + off);
+	return NSMakeRange(p[0], p[1]);
+}
+
+@implementation PearMTLRenderCommandEncoder (PearICB)
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)b withRange:(NSRange)r { if ([(id)b isKindOfClass:[PearMTLIndirectCommandBuffer class]]) [(PearMTLIndirectCommandBuffer *)b pear_appendRange:r to:_l keep:_cb]; }
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)b indirectBuffer:(id<MTLBuffer>)ib indirectBufferOffset:(NSUInteger)off { [self executeCommandsInBuffer:b withRange:pear_icb_range(ib, off)]; }
+@end
+@implementation PearMTLComputeCommandEncoder (PearICB)
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)b withRange:(NSRange)r { if ([(id)b isKindOfClass:[PearMTLIndirectCommandBuffer class]]) [(PearMTLIndirectCommandBuffer *)b pear_appendRange:r to:_cb->_list keep:_cb]; }
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)b indirectBuffer:(id<MTLBuffer>)ib indirectBufferOffset:(NSUInteger)off { [self executeCommandsInBuffer:b withRange:pear_icb_range(ib, off)]; }
+@end
+
+@implementation PearMTLDevice (PearICB)
+- (id<MTLIndirectCommandBuffer>)newIndirectCommandBufferWithDescriptor:(id)d maxCommandCount:(NSUInteger)n options:(MTLResourceOptions)o
+{
+	if (!n) return nil;
+	NSUInteger types = [[d valueForKey:@"commandTypes"] unsignedIntegerValue];
+	PearMTLIndirectCommandBuffer *b = [[PearMTLIndirectCommandBuffer alloc] init];
+	b->_device = self; b->_size = n; b->_options = o; b->_compute = (types & (32 | 64)) != 0; b->_keeper = [[PearICBKeeper alloc] init];
+	b->_slots = [[NSMutableArray alloc] init];
+	for (NSUInteger i = 0; i < n; i++) [b->_slots addObject:[NSMutableData data]];
+	return b;
+}
+@end

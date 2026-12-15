@@ -359,7 +359,7 @@ static size_t pear_datatype_size(NSUInteger t)
 @end
 
 @interface PearMTLComputePipelineState : NSObject <MTLComputePipelineState>
-{ @public id<MTLDevice> _device; NSString *_label; uint64_t _h; NSUInteger _maxThreads, _width, _staticTG; }
+{ @public id<MTLDevice> _device; NSString *_label; uint64_t _h; NSUInteger _maxThreads, _width, _staticTG; BOOL _icb; }
 @end
 @implementation PearMTLComputePipelineState
 - (void)dealloc { pmw_release(_h); [_label release]; [super dealloc]; }
@@ -368,7 +368,7 @@ static size_t pear_datatype_size(NSUInteger t)
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return _maxThreads; }
 - (NSUInteger)threadExecutionWidth { return _width; }
 - (NSUInteger)staticThreadgroupMemoryLength { return _staticTG; }
-- (BOOL)supportIndirectCommandBuffers { return NO; }
+- (BOOL)supportIndirectCommandBuffers { return _icb; }
 - (NSUInteger)imageblockMemoryLengthForDimensions:(MTLSize)d { return 0; }
 - (MTLResourceID)gpuResourceID { MTLResourceID r; r._impl = _h; return r; }
 @end
@@ -456,7 +456,7 @@ static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n)
 @end
 
 @interface PearMTLRenderPipelineState : NSObject <MTLRenderPipelineState>
-{ @public id<MTLDevice> _device; NSString *_label; uint64_t _h; }
+{ @public id<MTLDevice> _device; NSString *_label; uint64_t _h; BOOL _icb; }
 @end
 @implementation PearMTLRenderPipelineState
 - (void)dealloc { pmw_release(_h); [_label release]; [super dealloc]; }
@@ -465,7 +465,7 @@ static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n)
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return 1024; }
 - (BOOL)threadgroupSizeMatchesTileSize { return NO; }
 - (NSUInteger)imageblockSampleLength { return 0; }
-- (BOOL)supportIndirectCommandBuffers { return NO; }
+- (BOOL)supportIndirectCommandBuffers { return _icb; }
 - (MTLResourceID)gpuResourceID { MTLResourceID r; r._impl = _h; return r; }
 @end
 
@@ -966,7 +966,7 @@ static void pear_listener_hook(void);
 	return p;
 }
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)f options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; return [self newComputePipelineStateWithFunction:f error:e]; }
-- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; NSError *miss = pear_archive_miss(d, o, pear_compute_key(d)); if (miss) { if (e) *e = miss; return nil; } return [self newComputePipelineStateWithFunction:d.computeFunction error:e]; }
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; NSError *miss = pear_archive_miss(d, o, pear_compute_key(d)); if (miss) { if (e) *e = miss; return nil; } id p = [self newComputePipelineStateWithFunction:d.computeFunction error:e]; if (p) ((PearMTLComputePipelineState *)p)->_icb = [[d valueForKey:@"supportIndirectCommandBuffers"] boolValue]; return p; }
 - (void)newComputePipelineStateWithFunction:(id<MTLFunction>)f completionHandler:(MTLNewComputePipelineStateCompletionHandler)h { NSError *e = nil; id p = [self newComputePipelineStateWithFunction:f error:&e]; h(p, e); [p release]; }
 - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)d
 {
@@ -999,7 +999,7 @@ static void pear_listener_hook(void);
 		if (getenv("PEAR_METAL_LIST")) { char b[400]; snprintf(b, sizeof b, "PearMetalDriver: pipeline %s / %s stage %d linked %u (object %s; functions %lu private %lu binary %lu; class of first %s)\n", [((PearMTLFunction *)d.vertexFunction)->_name UTF8String], d.fragmentFunction ? [((PearMTLFunction *)d.fragmentFunction)->_name UTF8String] : "-", st, n, lf ? object_getClassName(lf) : "nil", (unsigned long)lf.functions.count, (unsigned long)lf.privateFunctions.count, (unsigned long)lf.binaryFunctions.count, lf.functions.count ? object_getClassName(lf.functions[0]) : "-"); say(b); }
 	}
 	NSData *a = nil; if (pmw_send(PMW_RENDER_PSO_NEW, q.bytes, q.length, &a, nil) != 0) { if (e) *e = pmw_error(@"render pipeline", a); return nil; }
-	PearMTLRenderPipelineState *p = [[PearMTLRenderPipelineState alloc] init]; p->_device = self; p->_h = pmw_u64(a, 0); return p;
+	PearMTLRenderPipelineState *p = [[PearMTLRenderPipelineState alloc] init]; p->_device = self; p->_h = pmw_u64(a, 0); p->_icb = [[d valueForKey:@"supportIndirectCommandBuffers"] boolValue]; return p;
 }
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedRenderPipelineReflection *)r error:(NSError **)e { if (r) *r = nil; NSError *miss = pear_archive_miss(d, o, pear_render_key(d)); if (miss) { if (e) *e = miss; return nil; } return [self newRenderPipelineStateWithDescriptor:d error:e]; }
 - (void)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d completionHandler:(MTLNewRenderPipelineStateCompletionHandler)h { NSError *e = nil; id p = [self newRenderPipelineStateWithDescriptor:d error:&e]; h(p, e); [p release]; }
