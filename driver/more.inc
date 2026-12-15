@@ -387,3 +387,60 @@ static uint64_t pear_memsize(void)
 - (uint64_t)recommendedMaxWorkingSetSize { return pear_memsize() / 4 * 3; }
 - (uint64_t)sharedMemorySize { return pear_memsize(); }
 @end
+
+/* ---- binary archives.  A Mac's archive holds the machine code of the pipelines of the program's GPU, which nobody but Metal reads; ours holds what a program can
+ * observe of it: which pipelines were added.  The file is ours (the magic below, then a property list of keys) and is not read by Apple's Metal, as Apple's is
+ * not read here: the machine code is of another GPU.  A key names a pipeline by its functions (compute: "C:kernel", render: "R:vertex|fragment"), so two functions of
+ * the same name in two libraries are one pipeline to an archive here.  What a program is told is the same as on a Mac (tests/archive.m) ---- */
+static NSString *const PearArchiveDomain = @"MTLBinaryArchiveDomain";
+static const char PearArchiveMagic[8] = { 'P', 'E', 'A', 'R', 'B', 'A', '0', '1' };
+
+@interface PearMTLBinaryArchive : NSObject <MTLBinaryArchive>
+{ @public PearMTLDevice *_device; NSString *_label; NSMutableSet *_keys; }
+@end
+@implementation PearMTLBinaryArchive
+- (void)dealloc { [_label release]; [_keys release]; [super dealloc]; }
+- (id<MTLDevice>)device { return (id<MTLDevice>)_device; }
+- (NSString *)label { return _label; }
+- (void)setLabel:(NSString *)l { [_label release]; _label = [l copy]; }
+- (BOOL)pear_add:(NSString *)key { @synchronized(self) { [_keys addObject:key]; } return YES; }
+- (BOOL)pear_has:(NSString *)key { @synchronized(self) { return [_keys containsObject:key]; } }
+- (BOOL)addComputePipelineFunctionsWithDescriptor:(id)d error:(NSError **)e { return [self pear_add:pear_compute_key(d)]; }
+- (BOOL)addRenderPipelineFunctionsWithDescriptor:(id)d error:(NSError **)e { return [self pear_add:pear_render_key(d)]; }
+- (BOOL)serializeToURL:(NSURL *)url error:(NSError **)e
+{
+	NSData *plist; @synchronized(self) { plist = [NSPropertyListSerialization dataWithPropertyList:[_keys allObjects] format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil]; }
+	NSMutableData *d = [NSMutableData dataWithBytes:PearArchiveMagic length:sizeof PearArchiveMagic]; [d appendData:plist];
+	return [d writeToURL:url options:NSDataWritingAtomic error:e];
+}
+@end
+
+NSString *pear_compute_key(id d) { id f = [d valueForKey:@"computeFunction"]; return [NSString stringWithFormat:@"C:%@", [f name]]; }
+NSString *pear_render_key(id d) { id v = [d valueForKey:@"vertexFunction"], f = [d valueForKey:@"fragmentFunction"]; return [NSString stringWithFormat:@"R:%@|%@", [v name], [f name]]; }
+/* what a pipeline does with the archives of its descriptor: with MTLPipelineOptionFailOnBinaryArchiveMiss (4) a pipeline that no archive holds is an error */
+NSError *pear_archive_miss(id desc, MTLPipelineOption o, NSString *key)
+{
+	if (!(o & 4)) return nil;
+	for (id a in [desc valueForKey:@"binaryArchives"] ?: @[]) if ([a isKindOfClass:[PearMTLBinaryArchive class]] && [(PearMTLBinaryArchive *)a pear_has:key]) return nil;
+	return [NSError errorWithDomain:@"CompilerError" code:1 userInfo:@{ NSLocalizedDescriptionKey: @"Compilation failed: the pipeline is not in the binary archives (MTLPipelineOptionFailOnBinaryArchiveMiss)" }];
+}
+
+@implementation PearMTLDevice (PearArchives)
+- (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(id)d error:(NSError **)e
+{
+	PearMTLBinaryArchive *a = [[PearMTLBinaryArchive alloc] init]; a->_device = self; a->_keys = [[NSMutableSet alloc] init];
+	NSURL *url = [d valueForKey:@"url"];
+	if (url) {
+		NSData *f = [NSData dataWithContentsOfURL:url]; NSArray *k = nil;
+		if (f.length > sizeof PearArchiveMagic && !memcmp(f.bytes, PearArchiveMagic, sizeof PearArchiveMagic))
+			k = [NSPropertyListSerialization propertyListWithData:[f subdataWithRange:NSMakeRange(sizeof PearArchiveMagic, f.length - sizeof PearArchiveMagic)] options:0 format:NULL error:nil];
+		if (![k isKindOfClass:[NSArray class]]) {
+			[a release];
+			if (e) *e = [NSError errorWithDomain:PearArchiveDomain code:1 userInfo:@{ NSLocalizedDescriptionKey: f ? @"the file is not a binary archive" : @"the binary archive file cannot be read" }];
+			return nil;
+		}
+		[a->_keys addObjectsFromArray:k];
+	}
+	return a;
+}
+@end

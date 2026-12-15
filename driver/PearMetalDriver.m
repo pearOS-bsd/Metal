@@ -84,6 +84,7 @@ static uint64_t pmw_u64(NSData *d, size_t off) { uint64_t v = 0; if (d.length >=
 static uint32_t pmw_u32(NSData *d, size_t off) { uint32_t v = 0; if (d.length >= off + 4) memcpy(&v, (const char *)d.bytes + off, 4); return v; }
 static void pmw_release(uint64_t h) { if (h && pmw_fd >= 0) pmw_send(PMW_RELEASE, &h, 8, NULL, ^(uint32_t st, NSData *a) { (void)st; (void)a; }); }
 static NSError *pmw_library_error(NSInteger code, NSString *text) { return [NSError errorWithDomain:@"MTLLibraryErrorDomain" code:code userInfo:@{ NSLocalizedDescriptionKey: text ? text : @"" }]; }
+NSString *pear_compute_key(id d); NSString *pear_render_key(id d); NSError *pear_archive_miss(id desc, MTLPipelineOption o, NSString *key);
 static NSError *pmw_error(NSString *what, NSData *a) { return [NSError errorWithDomain:@"MTLLibraryErrorDomain" code:3 userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:@"%@: %@", what, a ? [[[NSString alloc] initWithData:a encoding:NSUTF8StringEncoding] autorelease] : @"no Vulkan helper"] }]; }
 
 /* Apple's classes in Metal.framework, found at run time (the bundle is linked with -undefined dynamic_lookup) */
@@ -956,7 +957,7 @@ static void pear_listener_hook(void);
 	return p;
 }
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)f options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; return [self newComputePipelineStateWithFunction:f error:e]; }
-- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; return [self newComputePipelineStateWithFunction:d.computeFunction error:e]; }
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; NSError *miss = pear_archive_miss(d, o, pear_compute_key(d)); if (miss) { if (e) *e = miss; return nil; } return [self newComputePipelineStateWithFunction:d.computeFunction error:e]; }
 - (void)newComputePipelineStateWithFunction:(id<MTLFunction>)f completionHandler:(MTLNewComputePipelineStateCompletionHandler)h { NSError *e = nil; id p = [self newComputePipelineStateWithFunction:f error:&e]; h(p, e); [p release]; }
 - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)d
 {
@@ -991,7 +992,7 @@ static void pear_listener_hook(void);
 	NSData *a = nil; if (pmw_send(PMW_RENDER_PSO_NEW, q.bytes, q.length, &a, nil) != 0) { if (e) *e = pmw_error(@"render pipeline", a); return nil; }
 	PearMTLRenderPipelineState *p = [[PearMTLRenderPipelineState alloc] init]; p->_device = self; p->_h = pmw_u64(a, 0); return p;
 }
-- (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedRenderPipelineReflection *)r error:(NSError **)e { if (r) *r = nil; return [self newRenderPipelineStateWithDescriptor:d error:e]; }
+- (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedRenderPipelineReflection *)r error:(NSError **)e { if (r) *r = nil; NSError *miss = pear_archive_miss(d, o, pear_render_key(d)); if (miss) { if (e) *e = miss; return nil; } return [self newRenderPipelineStateWithDescriptor:d error:e]; }
 - (void)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d completionHandler:(MTLNewRenderPipelineStateCompletionHandler)h { NSError *e = nil; id p = [self newRenderPipelineStateWithDescriptor:d error:&e]; h(p, e); [p release]; }
 - (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)d
 {
