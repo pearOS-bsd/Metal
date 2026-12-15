@@ -98,11 +98,11 @@ int main(int argc, char **argv)
 			[re endEncoding]; [cb commit]; [cb waitUntilCompleted];
 			printf("icb: pass %d status %ld\n", pass, (long)cb.status); bad += cb.status != MTLCommandBufferStatusCompleted;
 			uint32_t px[S * S]; [color getBytes:px bytesPerRow:S * 4 fromRegion:MTLRegionMake2D(0, 0, S, S) mipmapLevel:0];
-			/* columns 0-2 red, 3-5 green, 6-7 blue (the quads cut at x = -1/3 and 1/3, which are texel 2.67 and 5.33: texel centres 2.5 and 5.5 fall in 0-2 / 3-5 / 6-7) */
+			/* columns 0-2 red, 3-4 green, 5-7 blue (the quads are cut at x = -1/3 and 1/3, which are 2.67 and 5.33 texels: centres 2.5 / 3.5, 4.5 / 5.5 fall either side) */
 			uint32_t R = RGBA(255, 0, 0, 255), G = RGBA(0, 255, 0, 255), B = RGBA(0, 0, 255, 255), K = RGBA(0, 0, 0, 255);
 			int wrong = 0;
 			for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
-				uint32_t want = x < 3 ? (pass == 0 ? R : K) : x < 6 ? G : B;
+				uint32_t want = x < 3 ? (pass == 0 ? R : K) : x < 5 ? G : B;
 				if (px[y * S + x] != want) { if (!wrong++) printf("icb: first wrong texel %d,%d: %08x, not %08x\n", x, y, px[y * S + x], want); }
 			}
 			printf("icb: pass %d (commands %s): %s\n", pass, pass == 0 ? "0-2" : "1-2", wrong ? "WRONG" : "ok"); bad += wrong != 0;
