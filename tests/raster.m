@@ -12,7 +12,7 @@ static NSString *const src = @"#include <metal_stdlib>\nusing namespace metal;\n
 enum { S = 8 };
 static int bad;
 #define RGBA(r, g, b, a) ((uint32_t)(r) | (uint32_t)(g) << 8 | (uint32_t)(b) << 16 | (uint32_t)(a) << 24)
-static void read(id<MTLTexture> t, uint32_t *px, int level, int w) { [t getBytes:px bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, w) mipmapLevel:level]; }
+static void readback(id<MTLTexture> t, uint32_t *px, int level, int w) { [t getBytes:px bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, w) mipmapLevel:level]; }
 static int count(const uint32_t *px, int n, uint32_t v) { int c = 0; for (int i = 0; i < n; i++) c += px[i] == v; return c; }
 static void report(const char *what, int ok) { printf("raster: %s: %s\n", what, ok ? "ok" : "WRONG"); bad += !ok; }
 
@@ -55,7 +55,7 @@ int main(void)
 			[en setRenderPipelineState:pso]; [en setDepthStencilState:sAlways]; [en setDepthClipMode:clamp ? MTLDepthClipModeClamp : MTLDepthClipModeClip];
 			[en setVertexBytes:all length:sizeof all atIndex:0]; [en setVertexBytes:green length:16 atIndex:1]; [en setVertexBytes:&z length:4 atIndex:2];
 			[en drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6]; [en endEncoding]; [cb commit]; [cb waitUntilCompleted];
-			read(color, px, 0, S);
+			readback(color, px, 0, S);
 			report(clamp ? "depth clip mode clamp: a quad beyond the far plane is drawn" : "depth clip mode clip: a quad beyond the far plane is not", count(px, S * S, clamp ? G : K) == S * S);
 		}
 		/* depth bias: the second quad has the depth of the first; "less" fails it without a bias and passes it with a negative one */
@@ -68,7 +68,7 @@ int main(void)
 			[en setDepthStencilState:sLess]; [en setDepthBias:bias ? -1000000 : 0 slopeScale:0 clamp:0];
 			[en setVertexBytes:red length:16 atIndex:1];
 			[en drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6]; [en endEncoding]; [cb commit]; [cb waitUntilCompleted];
-			read(color, px, 0, S);
+			readback(color, px, 0, S);
 			report(bias ? "depth bias: a negative bias lets an equal depth pass" : "depth bias: without one an equal depth fails", count(px, S * S, bias ? R : G) == S * S);
 		}
 		/* fill mode lines: a big triangle has its edge drawn and its middle empty */
@@ -78,7 +78,7 @@ int main(void)
 			[en setRenderPipelineState:pso]; [en setDepthStencilState:sAlways]; [en setTriangleFillMode:MTLTriangleFillModeLines];
 			[en setVertexBytes:tri length:sizeof tri atIndex:0]; [en setVertexBytes:green length:16 atIndex:1]; [en setVertexBytes:&z length:4 atIndex:2];
 			[en drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [en endEncoding]; [cb commit]; [cb waitUntilCompleted];
-			read(color, px, 0, S);
+			readback(color, px, 0, S);
 			int lit = S * S - count(px, S * S, K);
 			report("fill mode lines: some edge texels are lit, not all", lit > 6 && lit < 30);
 			report("fill mode lines: the middle is empty", px[3 * S + 4] == K || px[4 * S + 4] == K);
@@ -98,7 +98,7 @@ int main(void)
 				toTexture:l1 destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
 			[bl endEncoding]; [cb commit]; [cb waitUntilCompleted];
 			uint32_t a[16], b[16], c[1];
-			read(m, a, 1, 4); read(l1, b, 0, 4); read(m, c, 3, 1);
+			readback(m, a, 1, 4); readback(l1, b, 0, 4); readback(m, c, 3, 1);
 			report("mipmaps: level 1 is white on the left half, black on the right", count(a, 16, RGBA(255, 255, 255, 255)) == 8 && count(a, 16, K) == 8);
 			report("copy of level 1 into a texture: the same texels", !memcmp(a, b, sizeof a));
 			uint32_t r = c[0] & 255; report("mipmaps: the last level is the average (127 or 128)", r >= 127 && r <= 128);
