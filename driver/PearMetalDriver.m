@@ -9,6 +9,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <unistd.h>
+#include <mach/mach_time.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -377,7 +378,7 @@ static size_t pear_datatype_size(NSUInteger t)
 static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n) { uint16_t h[2] = { code, (uint16_t)(4 + n) }; [l appendBytes:h length:4]; if (n) [l appendBytes:args length:n]; }
 
 @interface PearMTLCommandBuffer : NSObject <MTLCommandBuffer>
-{ @public id<MTLCommandQueue> _queue; NSString *_label; NSMutableData *_list; NSMutableArray *_keep, *_completed, *_scheduled; MTLCommandBufferStatus _status; NSError *_error; uint64_t _sid; pthread_mutex_t _mx; pthread_cond_t _cv; NSMutableArray *_segments, *_waits; }
+{ @public id<MTLCommandQueue> _queue; NSString *_label; NSMutableData *_list; NSMutableArray *_keep, *_completed, *_scheduled; MTLCommandBufferStatus _status; NSError *_error; uint64_t _sid; CFTimeInterval _tKernelStart, _tKernelEnd, _tGPUStart, _tGPUEnd; pthread_mutex_t _mx; pthread_cond_t _cv; NSMutableArray *_segments, *_waits; }
 - (void)pear_keep:(id)o;
 @end
 
@@ -607,6 +608,13 @@ static void pear_dump_surfaces(NSArray *used)
 	}
 }
 
+/* seconds on the clock of CACurrentMediaTime (mach_absolute_time), what a command buffer's times are measured in */
+static CFTimeInterval pear_now(void)
+{
+	static mach_timebase_info_data_t tb;
+	if (!tb.denom) mach_timebase_info(&tb);
+	return (double)mach_absolute_time() * tb.numer / tb.denom / 1e9;
+}
 @implementation PearMTLCommandBuffer
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)q
 {
@@ -641,10 +649,10 @@ static void pear_dump_surfaces(NSArray *used)
 - (MTLCommandBufferStatus)status { pthread_mutex_lock(&_mx); MTLCommandBufferStatus s = _status; pthread_mutex_unlock(&_mx); return s; }
 - (NSError *)error { return _error; }
 - (id<MTLLogContainer>)logs { return nil; }
-- (CFTimeInterval)kernelStartTime { return 0; }
-- (CFTimeInterval)kernelEndTime { return 0; }
-- (CFTimeInterval)GPUStartTime { return 0; }
-- (CFTimeInterval)GPUEndTime { return 0; }
+- (CFTimeInterval)kernelStartTime { return _tKernelStart; }
+- (CFTimeInterval)kernelEndTime { return _tKernelEnd; }
+- (CFTimeInterval)GPUStartTime { return _tGPUStart; }
+- (CFTimeInterval)GPUEndTime { return _tGPUEnd; }
 - (id<MTLComputeCommandEncoder>)computeCommandEncoder { pmw_rec(_list, PMWC_COMPUTE_BEGIN, NULL, 0); PearMTLComputeCommandEncoder *e = [[[PearMTLComputeCommandEncoder alloc] init] autorelease]; e->_cb = self; return e; }
 - (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)t { return [self computeCommandEncoder]; }
 - (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDescriptor:(MTLComputePassDescriptor *)d { return [self computeCommandEncoder]; }
@@ -681,6 +689,7 @@ static void pear_dump_surfaces(NSArray *used)
 - (void)enqueue { pthread_mutex_lock(&_mx); if (_status < MTLCommandBufferStatusEnqueued) _status = MTLCommandBufferStatusEnqueued; pthread_mutex_unlock(&_mx); }
 - (void)pear_finish:(MTLCommandBufferStatus)st error:(NSError *)err
 {
+	_tGPUEnd = _tKernelEnd = pear_now();
 	pthread_mutex_lock(&_mx); _status = st; _error = [err retain]; pthread_cond_broadcast(&_cv); pthread_mutex_unlock(&_mx);
 	for (MTLCommandBufferHandler h in _completed) h(self);
 	__sync_fetch_and_add(&cbt_finish, 1);
@@ -690,7 +699,7 @@ static void pear_dump_surfaces(NSArray *used)
 }
 - (void)commit
 {
-	[self retain];
+	[self retain]; _tKernelStart = pear_now();
 	cbt_start(); __sync_fetch_and_add(&cbt_commit, 1);
 	PearMTLCommandQueue *q = (PearMTLCommandQueue *)_queue;
 	if (!q->_ordered && !_segments && !_waits.count) { [self pear_submit]; return; }
@@ -719,7 +728,7 @@ static void pear_dump_surfaces(NSArray *used)
 	pthread_mutex_lock(&_mx); _status = MTLCommandBufferStatusCommitted; pthread_mutex_unlock(&_mx);
 	NSData *a = nil;
 	if (pmw_send(PMW_COMMIT, q.bytes, q.length, &a, nil) != 0) { [self pear_finish:MTLCommandBufferStatusError error:pmw_error(@"commit", a)]; return; }
-	_sid = pmw_u64(a, 0);
+	_sid = pmw_u64(a, 0); _tGPUStart = pear_now();
 	pthread_mutex_lock(&_mx); _status = MTLCommandBufferStatusScheduled; pthread_cond_broadcast(&_cv); pthread_mutex_unlock(&_mx);
 	for (MTLCommandBufferHandler h in _scheduled) h(self);
 	pmw_send(PMW_WAIT, &_sid, 8, NULL, ^(uint32_t st, NSData *ans) {
