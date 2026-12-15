@@ -42,3 +42,5 @@ A buffer is POSIX shared memory: the driver `shm_open`s a fresh name, sizes it t
 
 ## Status
 2026-11-28: compute and render work end to end (tests/compute, tests/render, tests/art); textures over IOSurfaces (tests/surface: the picture read back from the surface's memory).  Earlier the same day: the compute path (buffers, libraries, functions, compute pipelines, compute and blit encoders, commit, completion handlers, waitUntilCompleted) in the driver and the helper; render passes, textures, samplers, IOSurface-backed textures (WindowServer, CoreAnimation, RenderBox) next.
+
+2026-12-15: compute pipelines take an optional list of linked functions (`PMW_COMPUTE_PSO_NEW`: `u32 n`, handles, `u32 m`, private handles); `PMW_FUNCTION_HANDLE`, `PMW_VFT_NEW`, `PMW_VFT_SET` and the record `PMWC_SET_VFT` carry function handles and visible function tables.  The helper must be the build of `metal2vulkan` branch `feature/metal-r4` or later: `feature/metal-r3` was based before rows 7 to 12 and lacked the constant of `PMWC_SET_VISIBILITY`, so its match swallowed every later record.
