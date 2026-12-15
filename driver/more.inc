@@ -389,7 +389,7 @@ static uint64_t pear_memsize(void)
 @end
 
 /* ---- binary archives.  A Mac's archive holds the machine code of the pipelines of the program's GPU, which nobody but Metal reads; ours holds what a program can
- * observe of it: which pipelines were added.  The file is ours (the magic below, then a property list of keys) and is not read by Apple's Metal, as Apple's is
+ * observe of it: which pipelines were added.  The file is ours (the magic below, then the keys, one a line) and is not read by Apple's Metal, as Apple's is
  * not read here: the machine code is of another GPU.  A key names a pipeline by its functions (compute: "C:kernel", render: "R:vertex|fragment"), so two functions of
  * the same name in two libraries are one pipeline to an archive here.  What a program is told is the same as on a Mac (tests/archive.m) ---- */
 static NSString *const PearArchiveDomain = @"MTLBinaryArchiveDomain";
@@ -409,8 +409,8 @@ static const char PearArchiveMagic[8] = { 'P', 'E', 'A', 'R', 'B', 'A', '0', '1'
 - (BOOL)addRenderPipelineFunctionsWithDescriptor:(id)d error:(NSError **)e { return [self pear_add:pear_render_key(d)]; }
 - (BOOL)serializeToURL:(NSURL *)url error:(NSError **)e
 {
-	NSData *plist; @synchronized(self) { plist = [NSPropertyListSerialization dataWithPropertyList:[_keys allObjects] format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil]; }
-	NSMutableData *d = [NSMutableData dataWithBytes:PearArchiveMagic length:sizeof PearArchiveMagic]; [d appendData:plist];
+	NSString *text; @synchronized(self) { text = [[[_keys allObjects] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"\n"]; }
+	NSMutableData *d = [NSMutableData dataWithBytes:PearArchiveMagic length:sizeof PearArchiveMagic]; [d appendData:[text dataUsingEncoding:NSUTF8StringEncoding]];
 	return [d writeToURL:url options:NSDataWritingAtomic error:e];
 }
 @end
@@ -432,9 +432,9 @@ NSError *pear_archive_miss(id desc, MTLPipelineOption o, NSString *key)
 	NSURL *url = [d valueForKey:@"url"];
 	if (url) {
 		NSData *f = [NSData dataWithContentsOfURL:url]; NSArray *k = nil;
-		if (f.length > sizeof PearArchiveMagic && !memcmp(f.bytes, PearArchiveMagic, sizeof PearArchiveMagic))
-			k = [NSPropertyListSerialization propertyListWithData:[f subdataWithRange:NSMakeRange(sizeof PearArchiveMagic, f.length - sizeof PearArchiveMagic)] options:0 format:NULL error:nil];
-		if (![k isKindOfClass:[NSArray class]]) {
+		if (f.length >= sizeof PearArchiveMagic && !memcmp(f.bytes, PearArchiveMagic, sizeof PearArchiveMagic))
+			k = [[[[NSString alloc] initWithData:[f subdataWithRange:NSMakeRange(sizeof PearArchiveMagic, f.length - sizeof PearArchiveMagic)] encoding:NSUTF8StringEncoding] autorelease] componentsSeparatedByString:@"\n"];
+		if (!k) {
 			[a release];
 			if (e) *e = [NSError errorWithDomain:PearArchiveDomain code:1 userInfo:@{ NSLocalizedDescriptionKey: f ? @"the file is not a binary archive" : @"the binary archive file cannot be read" }];
 			return nil;
