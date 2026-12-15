@@ -62,7 +62,7 @@ extern NSString *const MTLCommandBufferErrorDomain;
 @protocol MTLDevice, MTLBuffer, MTLTexture, MTLCommandQueue, MTLCommandBuffer, MTLFunction, MTLLibrary, MTLSamplerState, MTLFence, MTLDrawable, MTLHeap,
 	MTLComputePipelineState, MTLRenderPipelineState, MTLDepthStencilState, MTLComputeCommandEncoder, MTLRenderCommandEncoder, MTLBlitCommandEncoder,
 	MTLLogContainer, MTLResource, MTLCommandEncoder, MTLEvent, MTLSharedEvent, MTLArgumentEncoder, MTLIndirectCommandBuffer, MTLCounterSampleBuffer, MTLBinaryArchive,
-	MTLDynamicLibrary, MTLRasterizationRateMap, MTLAccelerationStructure, MTLIntersectionFunctionTable, MTLVisibleFunctionTable, MTLParallelRenderCommandEncoder,
+	MTLFunctionHandle, MTLDynamicLibrary, MTLRasterizationRateMap, MTLAccelerationStructure, MTLIntersectionFunctionTable, MTLVisibleFunctionTable, MTLParallelRenderCommandEncoder,
 	MTLResourceStateCommandEncoder, MTLAccelerationStructureCommandEncoder;
 @protocol MTLResource <NSObject> @property(readonly) id<MTLDevice> device; @end
 @protocol MTLBuffer <MTLResource> @end
@@ -112,7 +112,8 @@ typedef void (^MTLNewComputePipelineStateCompletionHandler)(id<MTLComputePipelin
 @end
 @interface MTLFunctionConstantValues : NSObject <NSCopying> @end
 @interface MTLFunctionDescriptor : NSObject <NSCopying> @property(copy) NSString *name, *specializedName; @property(copy) MTLFunctionConstantValues *constantValues; @end
-@interface MTLComputePipelineDescriptor : NSObject <NSCopying> @property(strong) id<MTLFunction> computeFunction; @end
+@class MTLLinkedFunctions;
+@interface MTLComputePipelineDescriptor : NSObject <NSCopying> @property(strong) id<MTLFunction> computeFunction; @property(copy) MTLLinkedFunctions *linkedFunctions; @end
 @interface MTLVertexAttributeDescriptor : NSObject <NSCopying> @property MTLVertexFormat format; @property NSUInteger offset, bufferIndex; @end
 @interface MTLVertexBufferLayoutDescriptor : NSObject <NSCopying> @property NSUInteger stride, stepRate; @property MTLVertexStepFunction stepFunction; @end
 @interface MTLVertexAttributeDescriptorArray : NSObject - (MTLVertexAttributeDescriptor *)objectAtIndexedSubscript:(NSUInteger)i; @end
@@ -124,6 +125,9 @@ typedef void (^MTLNewComputePipelineStateCompletionHandler)(id<MTLComputePipelin
 @property MTLBlendOperation rgbBlendOperation, alphaBlendOperation; @property MTLColorWriteMask writeMask;
 @end
 @interface MTLRenderPipelineColorAttachmentDescriptorArray : NSObject - (MTLRenderPipelineColorAttachmentDescriptor *)objectAtIndexedSubscript:(NSUInteger)i; @end
+@protocol MTLFunctionHandle <NSObject> @property(readonly) MTLFunctionType functionType; @property(readonly) NSString *name; @property(readonly) id<MTLDevice> device; @end
+@interface MTLVisibleFunctionTableDescriptor : NSObject <NSCopying> @property NSUInteger functionCount; + (MTLVisibleFunctionTableDescriptor *)visibleFunctionTableDescriptor; @end
+@protocol MTLVisibleFunctionTable <MTLResource> - (void)setFunction:(id<MTLFunctionHandle>)f atIndex:(NSUInteger)i; - (void)setFunctions:(const id<MTLFunctionHandle> *)fs withRange:(NSRange)r; @end
 @interface MTLLinkedFunctions : NSObject <NSCopying> @property(copy) NSArray *functions, *binaryFunctions, *privateFunctions; @property(copy) NSDictionary *groups; @end
 @interface MTLRenderPipelineDescriptor : NSObject <NSCopying>
 @property(strong) id<MTLFunction> vertexFunction, fragmentFunction; @property(copy) MTLVertexDescriptor *vertexDescriptor;

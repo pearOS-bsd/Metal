@@ -566,3 +566,73 @@ static NSRange pear_icb_range(id<MTLBuffer> b, NSUInteger off)
 	return b;
 }
 @end
+
+/* ---- function handles and visible function tables (compute): the table's words live in the helper (docs/HELPER-PROTOCOL.md, PMW_VFT_*) ---- */
+@interface PearMTLFunctionHandle : NSObject <MTLFunctionHandle>
+{ @public PearMTLComputePipelineState *_pso; NSString *_name; uint64_t _h; MTLFunctionType _type; }
+@end
+@implementation PearMTLFunctionHandle
+- (void)dealloc { pmw_release(_h); [_pso release]; [_name release]; [super dealloc]; }
+- (MTLFunctionType)functionType { return _type; }
+- (NSString *)name { return _name; }
+- (id<MTLDevice>)device { return _pso->_device; }
+@end
+
+@interface PearMTLVisibleFunctionTable : NSObject <MTLVisibleFunctionTable>
+{ @public PearMTLComputePipelineState *_pso; NSString *_label; uint64_t _h, _rid, _alloc; NSUInteger _count; NSMutableArray *_held; }
+@end
+@implementation PearMTLVisibleFunctionTable
+- (void)dealloc { pmw_release(_h); [_pso release]; [_label release]; [_held release]; [super dealloc]; }
+- (id<MTLDevice>)device { return _pso->_device; }
+- (NSString *)label { return _label; }
+- (void)setLabel:(NSString *)l { [_label release]; _label = [l copy]; }
+- (MTLResourceOptions)resourceOptions { return 512; }
+- (MTLStorageMode)storageMode { return 0; }
+- (MTLCPUCacheMode)cpuCacheMode { return 0; }
+- (MTLHazardTrackingMode)hazardTrackingMode { return 2; }
+- (NSUInteger)allocatedSize { return _alloc; }
+- (id<MTLHeap>)heap { return nil; }
+- (NSUInteger)heapOffset { return 0; }
+- (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)s { return 2; }
+- (void)makeAliasable {}
+- (BOOL)isAliasable { return NO; }
+- (MTLResourceID)gpuResourceID { MTLResourceID r; r._impl = _rid; return r; }
+- (void)setFunction:(id<MTLFunctionHandle>)f atIndex:(NSUInteger)i { [self setFunctions:&f withRange:NSMakeRange(i, 1)]; }
+- (void)setFunctions:(const id<MTLFunctionHandle> *)fs withRange:(NSRange)r
+{
+	if (r.location + r.length > _count) { say("PearMetalDriver: setFunctions: range past the table\n"); return; }
+	NSMutableData *q = [NSMutableData dataWithBytes:&_h length:8]; uint32_t w[2] = { (uint32_t)r.location, (uint32_t)r.length }; [q appendBytes:w length:8];
+	for (NSUInteger k = 0; k < r.length; k++) {
+		uint64_t h = fs[k] ? ((PearMTLFunctionHandle *)fs[k])->_h : 0; [q appendBytes:&h length:8];
+		@synchronized(self) { if (fs[k]) [_held addObject:fs[k]]; }	/* a handle named by an entry lives as long as the table */
+	}
+	NSData *a = nil; if (pmw_send(PMW_VFT_SET, q.bytes, q.length, &a, nil) != 0) say("PearMetalDriver: setFunctions: refused by the helper\n");
+}
+@end
+
+@implementation PearMTLComputePipelineState (PearTables)
+- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)f
+{
+	if (![(id)f isKindOfClass:[PearMTLFunction class]]) return nil;
+	uint64_t q[2] = { _h, ((PearMTLFunction *)f)->_h }; NSData *a = nil;
+	if (pmw_send(PMW_FUNCTION_HANDLE, q, sizeof q, &a, nil) != 0 || !pmw_u32(a, 0)) return nil;
+	PearMTLFunctionHandle *h = [[PearMTLFunctionHandle alloc] init]; h->_pso = [self retain]; h->_h = pmw_u64(a, 4); h->_name = [((PearMTLFunction *)f)->_name copy]; h->_type = ((PearMTLFunction *)f)->_type;
+	return [h autorelease];
+}
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)d
+{
+	uint64_t q[2] = { _h, d.functionCount }; NSData *a = nil;
+	if (pmw_send(PMW_VFT_NEW, q, sizeof q, &a, nil) != 0) return nil;
+	PearMTLVisibleFunctionTable *t = [[PearMTLVisibleFunctionTable alloc] init]; t->_pso = [self retain]; t->_h = pmw_u64(a, 0); t->_rid = pmw_u64(a, 8); t->_alloc = pmw_u64(a, 16);
+	t->_count = d.functionCount; t->_held = [[NSMutableArray alloc] init];
+	return t;
+}
+@end
+
+@implementation PearMTLComputeCommandEncoder (PearTables)
+- (void)setVisibleFunctionTable:(id<MTLVisibleFunctionTable>)t atBufferIndex:(NSUInteger)i
+{
+	[_cb pear_keep:t]; struct { uint32_t st, idx; uint64_t h; } a = { 0, (uint32_t)i, t ? ((PearMTLVisibleFunctionTable *)t)->_h : 0 }; pmw_rec(_cb->_list, PMWC_SET_VFT, &a, sizeof a);
+}
+- (void)setVisibleFunctionTables:(const id<MTLVisibleFunctionTable> *)ts withBufferRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self setVisibleFunctionTable:ts[k] atBufferIndex:r.location + k]; }
+@end

@@ -797,6 +797,9 @@ static BOOL pear_survey_resolve(id cls, SEL _cmd, SEL sel)
 	return YES;
 }
 
+@interface PearMTLDevice (PearCompute)
+- (id<MTLComputePipelineState>)pear_computeWithFunction:(id<MTLFunction>)f linked:(MTLLinkedFunctions *)lk error:(NSError **)e;
+@end
 @interface PearMTLDevice (PearBuffers)
 - (void)pear_adopt:(PearMTLBuffer *)buf shm:(const char *)name length:(size_t)maplen options:(MTLResourceOptions)o;
 @end
@@ -959,16 +962,24 @@ static void pear_listener_hook(void);
 - (id<MTLLibrary>)newLibraryWithFile:(NSString *)path error:(NSError **)e { return [self newLibraryWithURL:[NSURL fileURLWithPath:path] error:e]; }
 - (id<MTLLibrary>)newDefaultLibraryWithBundle:(NSBundle *)bundle error:(NSError **)e { NSString *p = [bundle pathForResource:@"default" ofType:@"metallib"]; if (!p) { if (e) *e = pmw_error(@"no default.metallib", nil); return nil; } return [self newLibraryWithFile:p error:e]; }
 - (id<MTLLibrary>)newDefaultLibrary { return [self newDefaultLibraryWithBundle:[NSBundle mainBundle] error:NULL]; }
-- (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)f error:(NSError **)e
+- (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)f error:(NSError **)e { return [self pear_computeWithFunction:f linked:nil error:e]; }
+/* a kernel and the functions it links (MTLLinkedFunctions.functions and .privateFunctions): the helper numbers their handles among them */
+- (id<MTLComputePipelineState>)pear_computeWithFunction:(id<MTLFunction>)f linked:(MTLLinkedFunctions *)lk error:(NSError **)e
 {
 	if (![(id)f isKindOfClass:[PearMTLFunction class]]) { if (e) *e = pmw_error(@"compute pipeline: no function", nil); return nil; }
-	uint64_t fh = ((PearMTLFunction *)f)->_h; NSData *a = nil;
-	if (pmw_send(PMW_COMPUTE_PSO_NEW, &fh, 8, &a, nil) != 0) { if (e) *e = pmw_error(@"compute pipeline", a); return nil; }
+	NSMutableData *q = [NSMutableData data]; uint64_t fh = ((PearMTLFunction *)f)->_h; [q appendBytes:&fh length:8]; NSData *a = nil;
+	if (lk.functions.count || lk.privateFunctions.count) {
+		for (NSArray *l in @[ lk.functions ?: @[], lk.privateFunctions ?: @[] ]) {
+			uint32_t n = (uint32_t)l.count; [q appendBytes:&n length:4];
+			for (id g in l) { uint64_t gh = [(id)g isKindOfClass:[PearMTLFunction class]] ? ((PearMTLFunction *)g)->_h : 0; [q appendBytes:&gh length:8]; }
+		}
+	}
+	if (pmw_send(PMW_COMPUTE_PSO_NEW, q.bytes, q.length, &a, nil) != 0) { if (e) *e = pmw_error(@"compute pipeline", a); return nil; }
 	PearMTLComputePipelineState *p = [[PearMTLComputePipelineState alloc] init]; p->_device = self; p->_h = pmw_u64(a, 0); p->_maxThreads = pmw_u32(a, 8); p->_width = pmw_u32(a, 12); p->_staticTG = pmw_u32(a, 16);
 	return p;
 }
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)f options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; return [self newComputePipelineStateWithFunction:f error:e]; }
-- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; NSError *miss = pear_archive_miss(d, o, pear_compute_key(d)); if (miss) { if (e) *e = miss; return nil; } id p = [self newComputePipelineStateWithFunction:d.computeFunction error:e]; if (p) ((PearMTLComputePipelineState *)p)->_icb = [[d valueForKey:@"supportIndirectCommandBuffers"] boolValue]; return p; }
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; NSError *miss = pear_archive_miss(d, o, pear_compute_key(d)); if (miss) { if (e) *e = miss; return nil; } id p = [self pear_computeWithFunction:d.computeFunction linked:d.linkedFunctions error:e]; if (p) ((PearMTLComputePipelineState *)p)->_icb = [[d valueForKey:@"supportIndirectCommandBuffers"] boolValue]; return p; }
 - (void)newComputePipelineStateWithFunction:(id<MTLFunction>)f completionHandler:(MTLNewComputePipelineStateCompletionHandler)h { NSError *e = nil; id p = [self newComputePipelineStateWithFunction:f error:&e]; h(p, e); [p release]; }
 - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)d
 {
