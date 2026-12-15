@@ -86,6 +86,7 @@ extern NSString *const MTLCommandBufferErrorDomain;
 @protocol MTLComputeCommandEncoder <MTLCommandEncoder> @end
 @protocol MTLRenderCommandEncoder <MTLCommandEncoder> @end
 @protocol MTLBlitCommandEncoder <MTLCommandEncoder> @end
+@protocol MTLParallelRenderCommandEncoder <MTLCommandEncoder> @end
 @protocol MTLLogContainer <NSObject> @end
 typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer>);
 typedef void (^MTLNewLibraryCompletionHandler)(id<MTLLibrary>, NSError *);

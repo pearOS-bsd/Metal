@@ -485,18 +485,19 @@ static pmw_stencil pear_stencil(MTLStencilDescriptor *x)
 }
 
 @interface PearMTLRenderCommandEncoder : NSObject <MTLRenderCommandEncoder>
-{ @public PearMTLCommandBuffer *_cb; NSString *_label; MTLCullMode _cull; MTLWinding _wind; id<MTLBuffer> _bound[3][32]; }
+{ @public PearMTLCommandBuffer *_cb; NSString *_label; MTLCullMode _cull; MTLWinding _wind; id<MTLBuffer> _bound[3][32];
+  NSMutableData *_l, *_own; /* the list it writes to: the command buffer's, or its own when it is a sub-encoder of a parallel encoder (_own) */ }
 @end
 @implementation PearMTLRenderCommandEncoder
-- (void)dealloc { [_label release]; [super dealloc]; }
+- (void)dealloc { [_label release]; [_own release]; [super dealloc]; }
 - (id<MTLDevice>)device { return _cb.device; }
 - (NSString *)label { return _label; }
 - (void)setLabel:(NSString *)l { [_label release]; _label = [l copy]; }
-- (void)setRenderPipelineState:(id<MTLRenderPipelineState>)p { [_cb pear_keep:p]; uint64_t h = ((PearMTLRenderPipelineState *)p)->_h; pmw_rec(_cb->_list, PMWC_SET_RENDER_PSO, &h, 8); }
-- (void)pear_buffer:(id<MTLBuffer>)b offset:(NSUInteger)off index:(NSUInteger)i stage:(uint32_t)st { if (st < 3 && i < 32) _bound[st][i] = b; [_cb pear_keep:b]; struct { uint32_t st, idx; uint64_t h, off; } a = { st, (uint32_t)i, b ? ((PearMTLBuffer *)b)->_h : 0, off }; pmw_rec(_cb->_list, PMWC_SET_BUFFER, &a, sizeof a); }
-- (void)pear_bytes:(const void *)p length:(NSUInteger)n index:(NSUInteger)i stage:(uint32_t)st { NSMutableData *a = [NSMutableData dataWithLength:8]; uint32_t *w = a.mutableBytes; w[0] = st; w[1] = (uint32_t)i; [a appendBytes:p length:n]; pmw_rec(_cb->_list, PMWC_SET_BYTES, a.bytes, a.length); }
-- (void)pear_texture:(id<MTLTexture>)t index:(NSUInteger)i stage:(uint32_t)st { [_cb pear_keep:t]; struct { uint32_t st, idx; uint64_t h; } a = { st, (uint32_t)i, t ? ((PearMTLTexture *)t)->_h : 0 }; pmw_rec(_cb->_list, PMWC_SET_TEXTURE, &a, sizeof a); }
-- (void)pear_sampler:(id<MTLSamplerState>)s index:(NSUInteger)i stage:(uint32_t)st { [_cb pear_keep:s]; struct { uint32_t st, idx; uint64_t h; } a = { st, (uint32_t)i, s ? ((PearMTLSamplerState *)s)->_h : 0 }; pmw_rec(_cb->_list, PMWC_SET_SAMPLER, &a, sizeof a); }
+- (void)setRenderPipelineState:(id<MTLRenderPipelineState>)p { [_cb pear_keep:p]; uint64_t h = ((PearMTLRenderPipelineState *)p)->_h; pmw_rec(_l, PMWC_SET_RENDER_PSO, &h, 8); }
+- (void)pear_buffer:(id<MTLBuffer>)b offset:(NSUInteger)off index:(NSUInteger)i stage:(uint32_t)st { if (st < 3 && i < 32) _bound[st][i] = b; [_cb pear_keep:b]; struct { uint32_t st, idx; uint64_t h, off; } a = { st, (uint32_t)i, b ? ((PearMTLBuffer *)b)->_h : 0, off }; pmw_rec(_l, PMWC_SET_BUFFER, &a, sizeof a); }
+- (void)pear_bytes:(const void *)p length:(NSUInteger)n index:(NSUInteger)i stage:(uint32_t)st { NSMutableData *a = [NSMutableData dataWithLength:8]; uint32_t *w = a.mutableBytes; w[0] = st; w[1] = (uint32_t)i; [a appendBytes:p length:n]; pmw_rec(_l, PMWC_SET_BYTES, a.bytes, a.length); }
+- (void)pear_texture:(id<MTLTexture>)t index:(NSUInteger)i stage:(uint32_t)st { [_cb pear_keep:t]; struct { uint32_t st, idx; uint64_t h; } a = { st, (uint32_t)i, t ? ((PearMTLTexture *)t)->_h : 0 }; pmw_rec(_l, PMWC_SET_TEXTURE, &a, sizeof a); }
+- (void)pear_sampler:(id<MTLSamplerState>)s index:(NSUInteger)i stage:(uint32_t)st { [_cb pear_keep:s]; struct { uint32_t st, idx; uint64_t h; } a = { st, (uint32_t)i, s ? ((PearMTLSamplerState *)s)->_h : 0 }; pmw_rec(_l, PMWC_SET_SAMPLER, &a, sizeof a); }
 - (void)setVertexBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i { [self pear_buffer:b offset:o index:i stage:1]; }
 /* a new offset into the buffer already bound at the index (RenderBox sets the offset alone): the binding again, with the buffer remembered */
 - (void)setVertexBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i { if (i < 32 && _bound[1][i]) [self pear_buffer:_bound[1][i] offset:o index:i stage:1]; }
@@ -512,23 +513,23 @@ static pmw_stencil pear_stencil(MTLStencilDescriptor *x)
 - (void)setVertexSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { [self pear_sampler:s index:i stage:1]; }
 - (void)setFragmentSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { [self pear_sampler:s index:i stage:2]; }
 - (void)setFragmentSamplerStates:(const id<MTLSamplerState> *)ss withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self pear_sampler:ss[k] index:r.location + k stage:2]; }
-- (void)setViewport:(MTLViewport)v { double a[6] = { v.originX, v.originY, v.width, v.height, v.znear, v.zfar }; pmw_rec(_cb->_list, PMWC_SET_VIEWPORT, a, sizeof a); }
-- (void)setScissorRect:(MTLScissorRect)r { uint64_t a[4] = { r.x, r.y, r.width, r.height }; pmw_rec(_cb->_list, PMWC_SET_SCISSOR, a, sizeof a); }
-- (void)setCullMode:(MTLCullMode)m { _cull = m; uint32_t a[2] = { (uint32_t)_cull, (uint32_t)_wind }; pmw_rec(_cb->_list, PMWC_SET_CULL, a, 8); }
-- (void)setFrontFacingWinding:(MTLWinding)w { _wind = w; uint32_t a[2] = { (uint32_t)_cull, (uint32_t)_wind }; pmw_rec(_cb->_list, PMWC_SET_CULL, a, 8); }
-- (void)setTriangleFillMode:(MTLTriangleFillMode)m { uint32_t a = (uint32_t)m; pmw_rec(_cb->_list, PMWC_SET_FILL_MODE, &a, 4); }
-- (void)setDepthStencilState:(id<MTLDepthStencilState>)s { [_cb pear_keep:s]; uint64_t h = s ? ((PearMTLDepthStencilState *)s)->_h : 0; pmw_rec(_cb->_list, PMWC_SET_DEPTH_STENCIL, &h, 8); }
+- (void)setViewport:(MTLViewport)v { double a[6] = { v.originX, v.originY, v.width, v.height, v.znear, v.zfar }; pmw_rec(_l, PMWC_SET_VIEWPORT, a, sizeof a); }
+- (void)setScissorRect:(MTLScissorRect)r { uint64_t a[4] = { r.x, r.y, r.width, r.height }; pmw_rec(_l, PMWC_SET_SCISSOR, a, sizeof a); }
+- (void)setCullMode:(MTLCullMode)m { _cull = m; uint32_t a[2] = { (uint32_t)_cull, (uint32_t)_wind }; pmw_rec(_l, PMWC_SET_CULL, a, 8); }
+- (void)setFrontFacingWinding:(MTLWinding)w { _wind = w; uint32_t a[2] = { (uint32_t)_cull, (uint32_t)_wind }; pmw_rec(_l, PMWC_SET_CULL, a, 8); }
+- (void)setTriangleFillMode:(MTLTriangleFillMode)m { uint32_t a = (uint32_t)m; pmw_rec(_l, PMWC_SET_FILL_MODE, &a, 4); }
+- (void)setDepthStencilState:(id<MTLDepthStencilState>)s { [_cb pear_keep:s]; uint64_t h = s ? ((PearMTLDepthStencilState *)s)->_h : 0; pmw_rec(_l, PMWC_SET_DEPTH_STENCIL, &h, 8); }
 - (void)setStencilReferenceValue:(uint32_t)v { [self setStencilFrontReferenceValue:v backReferenceValue:v]; }
-- (void)setStencilFrontReferenceValue:(uint32_t)f backReferenceValue:(uint32_t)b { uint32_t a[2] = { f, b }; pmw_rec(_cb->_list, PMWC_SET_STENCIL_REF, a, 8); }
-- (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)x { float a[4] = { r, g, b, x }; pmw_rec(_cb->_list, PMWC_SET_BLEND_COLOR, a, 16); }
-- (void)setDepthBias:(float)b slopeScale:(float)s clamp:(float)c { float a[3] = { b, s, c }; pmw_rec(_cb->_list, PMWC_SET_DEPTH_BIAS, a, 12); }
-- (void)setDepthClipMode:(MTLDepthClipMode)m { uint32_t a = (uint32_t)m; pmw_rec(_cb->_list, PMWC_SET_DEPTH_CLIP, &a, 4); }
+- (void)setStencilFrontReferenceValue:(uint32_t)f backReferenceValue:(uint32_t)b { uint32_t a[2] = { f, b }; pmw_rec(_l, PMWC_SET_STENCIL_REF, a, 8); }
+- (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)x { float a[4] = { r, g, b, x }; pmw_rec(_l, PMWC_SET_BLEND_COLOR, a, 16); }
+- (void)setDepthBias:(float)b slopeScale:(float)s clamp:(float)c { float a[3] = { b, s, c }; pmw_rec(_l, PMWC_SET_DEPTH_BIAS, a, 12); }
+- (void)setDepthClipMode:(MTLDepthClipMode)m { uint32_t a = (uint32_t)m; pmw_rec(_l, PMWC_SET_DEPTH_CLIP, &a, 4); }
 - (void)setVisibilityResultMode:(MTLVisibilityResultMode)m offset:(NSUInteger)o {}
-- (void)drawPrimitives:(MTLPrimitiveType)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)ic baseInstance:(NSUInteger)bi { struct { uint32_t p, pad; uint64_t s, n, ic, bi; } a = { (uint32_t)p, 0, s, n, ic, bi }; pmw_rec(_cb->_list, PMWC_DRAW, &a, sizeof a); }
+- (void)drawPrimitives:(MTLPrimitiveType)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)ic baseInstance:(NSUInteger)bi { struct { uint32_t p, pad; uint64_t s, n, ic, bi; } a = { (uint32_t)p, 0, s, n, ic, bi }; pmw_rec(_l, PMWC_DRAW, &a, sizeof a); }
 - (void)drawPrimitives:(MTLPrimitiveType)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)ic { [self drawPrimitives:p vertexStart:s vertexCount:n instanceCount:ic baseInstance:0]; }
 - (void)drawPrimitives:(MTLPrimitiveType)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n { [self drawPrimitives:p vertexStart:s vertexCount:n instanceCount:1 baseInstance:0]; }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)p indexCount:(NSUInteger)n indexType:(MTLIndexType)t indexBuffer:(id<MTLBuffer>)ib indexBufferOffset:(NSUInteger)o instanceCount:(NSUInteger)ic baseVertex:(NSInteger)bv baseInstance:(NSUInteger)bi
-{ [_cb pear_keep:ib]; struct { uint32_t p, t; uint64_t n, ib, o, ic; int64_t bv; uint64_t bi; } a = { (uint32_t)p, (uint32_t)t, n, ((PearMTLBuffer *)ib)->_h, o, ic, bv, bi }; pmw_rec(_cb->_list, PMWC_DRAW_INDEXED, &a, sizeof a); }
+{ [_cb pear_keep:ib]; struct { uint32_t p, t; uint64_t n, ib, o, ic; int64_t bv; uint64_t bi; } a = { (uint32_t)p, (uint32_t)t, n, ((PearMTLBuffer *)ib)->_h, o, ic, bv, bi }; pmw_rec(_l, PMWC_DRAW_INDEXED, &a, sizeof a); }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)p indexCount:(NSUInteger)n indexType:(MTLIndexType)t indexBuffer:(id<MTLBuffer>)ib indexBufferOffset:(NSUInteger)o instanceCount:(NSUInteger)ic { [self drawIndexedPrimitives:p indexCount:n indexType:t indexBuffer:ib indexBufferOffset:o instanceCount:ic baseVertex:0 baseInstance:0]; }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)p indexCount:(NSUInteger)n indexType:(MTLIndexType)t indexBuffer:(id<MTLBuffer>)ib indexBufferOffset:(NSUInteger)o { [self drawIndexedPrimitives:p indexCount:n indexType:t indexBuffer:ib indexBufferOffset:o instanceCount:1 baseVertex:0 baseInstance:0]; }
 - (void)memoryBarrierWithScope:(MTLBarrierScope)s afterStages:(MTLRenderStages)a beforeStages:(MTLRenderStages)b {}
@@ -538,7 +539,44 @@ static pmw_stencil pear_stencil(MTLStencilDescriptor *x)
 - (void)pushDebugGroup:(NSString *)s {}
 - (void)popDebugGroup {}
 - (void)insertDebugSignpost:(NSString *)s {}
-- (void)endEncoding { pmw_rec(_cb->_list, PMWC_END, NULL, 0); }
+- (void)endEncoding { if (!_own) pmw_rec(_l, PMWC_END, NULL, 0); }
+@end
+
+/* a parallel render encoder: the pass is written to the command buffer when it ends (PearMTLCommandBuffer parallelRenderCommandEncoderWithDescriptor:) */
+@interface PearMTLParallelRenderCommandEncoder : NSObject <MTLParallelRenderCommandEncoder>
+{ @public PearMTLCommandBuffer *_cb; NSString *_label; NSData *_pass; NSMutableArray *_subs; }
+@end
+@implementation PearMTLParallelRenderCommandEncoder
+- (void)dealloc { [_label release]; [_pass release]; [_subs release]; [super dealloc]; }
+- (id<MTLDevice>)device { return _cb.device; }
+- (NSString *)label { return _label; }
+- (void)setLabel:(NSString *)l { [_label release]; _label = [l copy]; }
+- (id<MTLRenderCommandEncoder>)renderCommandEncoder
+{
+	PearMTLRenderCommandEncoder *e = [[[PearMTLRenderCommandEncoder alloc] init] autorelease];
+	e->_cb = _cb; e->_own = [[NSMutableData alloc] init]; e->_l = e->_own; e->_wind = MTLWindingClockwise;
+	@synchronized(_subs) { [_subs addObject:e]; }
+	return e;
+}
+/* the actions in the descriptor can be changed before the pass ends: the record of the pass has them at these offsets */
+- (void)pear_store:(uint32_t)a at:(size_t)off { NSMutableData *m = [_pass mutableCopy]; if (off + 4 <= m.length) memcpy((char *)m.mutableBytes + off, &a, 4); [_pass release]; _pass = m; }
+- (void)setColorStoreAction:(MTLStoreAction)a atIndex:(NSUInteger)i { if (i < 8) [self pear_store:(uint32_t)a at:offsetof(pmw_render_pass, color[i].store)]; }
+- (void)setDepthStoreAction:(MTLStoreAction)a { [self pear_store:(uint32_t)a at:offsetof(pmw_render_pass, depth_store)]; }
+- (void)setStencilStoreAction:(MTLStoreAction)a { [self pear_store:(uint32_t)a at:offsetof(pmw_render_pass, stencil_store)]; }
+- (void)setColorStoreActionOptions:(NSUInteger)o atIndex:(NSUInteger)i {}
+- (void)setDepthStoreActionOptions:(NSUInteger)o {}
+- (void)setStencilStoreActionOptions:(NSUInteger)o {}
+- (void)memoryBarrierWithScope:(MTLBarrierScope)s afterStages:(MTLRenderStages)a beforeStages:(MTLRenderStages)b {}
+- (void)pushDebugGroup:(NSString *)s {}
+- (void)popDebugGroup {}
+- (void)insertDebugSignpost:(NSString *)s {}
+- (void)endEncoding
+{
+	NSMutableData *l = _cb->_list;
+	pmw_rec(l, PMWC_RENDER_BEGIN, (void *)_pass.bytes, _pass.length);
+	for (PearMTLRenderCommandEncoder *e in _subs) [l appendData:e->_own];
+	pmw_rec(l, PMWC_END, NULL, 0);
+}
 @end
 
 /* PEAR_METAL_CBTRACE=1: every 5 s, how many command buffers were committed, answered by the helper, finished (handlers run) and how many drawables were presented */
@@ -576,7 +614,7 @@ static void pear_dump_surfaces(NSArray *used)
 	return self;
 }
 - (void)dealloc { [_queue release]; [_list release]; [_keep release]; [_completed release]; [_scheduled release]; [_error release]; [_label release]; [_segments release]; [_waits release]; pthread_mutex_destroy(&_mx); pthread_cond_destroy(&_cv); [super dealloc]; }
-- (void)pear_keep:(id)o { if (o) [_keep addObject:o]; }
+- (void)pear_keep:(id)o { if (o) @synchronized(_keep) { [_keep addObject:o]; } }
 /* a signal or a wait cuts the command list: what is before a signal is sent to the helper and waited for before the value is set, what is after a wait is
  * not sent before the event has the value.  A segment: the commands, the waits before them, the signals after them */
 - (void)pear_cut:(NSArray *)signals
@@ -609,7 +647,7 @@ static void pear_dump_surfaces(NSArray *used)
 - (id<MTLComputeCommandEncoder>)computeCommandEncoder { pmw_rec(_list, PMWC_COMPUTE_BEGIN, NULL, 0); PearMTLComputeCommandEncoder *e = [[[PearMTLComputeCommandEncoder alloc] init] autorelease]; e->_cb = self; return e; }
 - (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)t { return [self computeCommandEncoder]; }
 - (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDescriptor:(MTLComputePassDescriptor *)d { return [self computeCommandEncoder]; }
-- (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d
+- (NSData *)pear_renderPass:(MTLRenderPassDescriptor *)d
 {
 	pmw_render_pass p; memset(&p, 0, sizeof p);
 	for (int i = 0; i < 8; i++) {
@@ -621,8 +659,19 @@ static void pear_dump_surfaces(NSArray *used)
 	}
 	if (d.depthAttachment.texture) { [self pear_keep:d.depthAttachment.texture]; p.depth_tex = ((PearMTLTexture *)d.depthAttachment.texture)->_h; p.depth_load = (uint32_t)d.depthAttachment.loadAction; p.depth_store = (uint32_t)d.depthAttachment.storeAction; p.depth_clear = d.depthAttachment.clearDepth; }
 	if (d.stencilAttachment.texture) { [self pear_keep:d.stencilAttachment.texture]; p.stencil_tex = ((PearMTLTexture *)d.stencilAttachment.texture)->_h; p.stencil_load = (uint32_t)d.stencilAttachment.loadAction; p.stencil_store = (uint32_t)d.stencilAttachment.storeAction; p.stencil_clear = d.stencilAttachment.clearStencil; }
-	pmw_rec(_list, PMWC_RENDER_BEGIN, &p, sizeof p);
-	PearMTLRenderCommandEncoder *e = [[[PearMTLRenderCommandEncoder alloc] init] autorelease]; e->_cb = self; e->_wind = MTLWindingClockwise; return e;
+	return [NSData dataWithBytes:&p length:sizeof p];
+}
+- (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d
+{
+	NSData *p = [self pear_renderPass:d]; pmw_rec(_list, PMWC_RENDER_BEGIN, (void *)p.bytes, p.length);
+	PearMTLRenderCommandEncoder *e = [[[PearMTLRenderCommandEncoder alloc] init] autorelease]; e->_cb = self; e->_l = _list; e->_wind = MTLWindingClockwise; return e;
+}
+/* a parallel render encoder: one pass, whose sub-encoders may be filled on several threads.  Each writes its own list; the lists are put into the pass in the
+ * order the sub-encoders were made (the order Metal draws them in) when the parallel encoder ends */
+- (id)parallelRenderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d
+{
+	PearMTLParallelRenderCommandEncoder *e = [[[PearMTLParallelRenderCommandEncoder alloc] init] autorelease];
+	e->_cb = self; e->_pass = [[self pear_renderPass:d] retain]; e->_subs = [[NSMutableArray alloc] init]; return e;
 }
 - (id<MTLBlitCommandEncoder>)blitCommandEncoder { pmw_rec(_list, PMWC_BLIT_BEGIN, NULL, 0); PearMTLBlitCommandEncoder *e = [[[PearMTLBlitCommandEncoder alloc] init] autorelease]; e->_cb = self; return e; }
 - (id<MTLBlitCommandEncoder>)blitCommandEncoderWithDescriptor:(MTLBlitPassDescriptor *)d { return [self blitCommandEncoder]; }

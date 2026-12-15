@@ -275,20 +275,20 @@ static void pear_use(NSMutableData *list, PearMTLCommandBuffer *cb, id res, uint
 @end
 
 @implementation PearMTLRenderCommandEncoder (More)
-- (void)useResource:(id<MTLResource>)r usage:(MTLResourceUsage)u { pear_use(_cb->_list, _cb, r, 1, u, 3); }
-- (void)useResource:(id<MTLResource>)r usage:(MTLResourceUsage)u stages:(MTLRenderStages)s { pear_use(_cb->_list, _cb, r, 1, u, s); }
-- (void)useResources:(const id<MTLResource> *)r count:(NSUInteger)n usage:(MTLResourceUsage)u { for (NSUInteger k = 0; k < n; k++) pear_use(_cb->_list, _cb, r[k], 1, u, 3); }
-- (void)useResources:(const id<MTLResource> *)r count:(NSUInteger)n usage:(MTLResourceUsage)u stages:(MTLRenderStages)s { for (NSUInteger k = 0; k < n; k++) pear_use(_cb->_list, _cb, r[k], 1, u, s); }
-- (void)useHeap:(id<MTLHeap>)h { pear_use(_cb->_list, _cb, h, 1, MTLResourceUsageRead, 3); }
-- (void)useHeap:(id<MTLHeap>)h stages:(MTLRenderStages)s { pear_use(_cb->_list, _cb, h, 1, MTLResourceUsageRead, s); }
+- (void)useResource:(id<MTLResource>)r usage:(MTLResourceUsage)u { pear_use(_l, _cb, r, 1, u, 3); }
+- (void)useResource:(id<MTLResource>)r usage:(MTLResourceUsage)u stages:(MTLRenderStages)s { pear_use(_l, _cb, r, 1, u, s); }
+- (void)useResources:(const id<MTLResource> *)r count:(NSUInteger)n usage:(MTLResourceUsage)u { for (NSUInteger k = 0; k < n; k++) pear_use(_l, _cb, r[k], 1, u, 3); }
+- (void)useResources:(const id<MTLResource> *)r count:(NSUInteger)n usage:(MTLResourceUsage)u stages:(MTLRenderStages)s { for (NSUInteger k = 0; k < n; k++) pear_use(_l, _cb, r[k], 1, u, s); }
+- (void)useHeap:(id<MTLHeap>)h { pear_use(_l, _cb, h, 1, MTLResourceUsageRead, 3); }
+- (void)useHeap:(id<MTLHeap>)h stages:(MTLRenderStages)s { pear_use(_l, _cb, h, 1, MTLResourceUsageRead, s); }
 - (void)setVertexTextures:(const id<MTLTexture> *)ts withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self pear_texture:ts[k] index:r.location + k stage:1]; }
 - (void)setVertexSamplerStates:(const id<MTLSamplerState> *)ss withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self pear_sampler:ss[k] index:r.location + k stage:1]; }
 - (void)setFragmentTexture:(id<MTLTexture>)t atTextureIndex:(NSUInteger)ti samplerState:(id<MTLSamplerState>)s atSamplerIndex:(NSUInteger)si { [self pear_texture:t index:ti stage:2]; [self pear_sampler:s index:si stage:2]; }
-- (void)setLineWidth:(float)w { pmw_rec(_cb->_list, PMWC_SET_LINE_WIDTH, &w, 4); }
+- (void)setLineWidth:(float)w { pmw_rec(_l, PMWC_SET_LINE_WIDTH, &w, 4); }
 - (void)drawPrimitives:(MTLPrimitiveType)p indirectBuffer:(id<MTLBuffer>)b indirectBufferOffset:(NSUInteger)off
-{ [_cb pear_keep:b]; struct { uint32_t p, pad; uint64_t b, off; } a = { (uint32_t)p, 0, ((PearMTLBuffer *)b)->_h, off }; pmw_rec(_cb->_list, PMWC_DRAW_INDIRECT, &a, sizeof a); }
+{ [_cb pear_keep:b]; struct { uint32_t p, pad; uint64_t b, off; } a = { (uint32_t)p, 0, ((PearMTLBuffer *)b)->_h, off }; pmw_rec(_l, PMWC_DRAW_INDIRECT, &a, sizeof a); }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)p indexType:(MTLIndexType)t indexBuffer:(id<MTLBuffer>)ib indexBufferOffset:(NSUInteger)io indirectBuffer:(id<MTLBuffer>)b indirectBufferOffset:(NSUInteger)off
-{ [_cb pear_keep:ib]; [_cb pear_keep:b]; struct { uint32_t p, t; uint64_t ib, io, b, off; } a = { (uint32_t)p, (uint32_t)t, ((PearMTLBuffer *)ib)->_h, io, ((PearMTLBuffer *)b)->_h, off }; pmw_rec(_cb->_list, PMWC_DRAW_INDEXED_INDIRECT, &a, sizeof a); }
+{ [_cb pear_keep:ib]; [_cb pear_keep:b]; struct { uint32_t p, t; uint64_t ib, io, b, off; } a = { (uint32_t)p, (uint32_t)t, ((PearMTLBuffer *)ib)->_h, io, ((PearMTLBuffer *)b)->_h, off }; pmw_rec(_l, PMWC_DRAW_INDEXED_INDIRECT, &a, sizeof a); }
 @end
 
 /* ---- argument encoders: the helper knows the layout and writes into the argument buffer, which both processes see ---- */
