@@ -80,12 +80,13 @@ enum pmw_cmd_code {
 	PMWC_DRAW_INDIRECT = 49, /* u32 primitive, u32 pad, u64 buffer, u64 offset */
 	PMWC_DRAW_INDEXED_INDIRECT = 50, /* u32 primitive, u32 indexType, u64 indexBuffer, u64 indexOffset, u64 buffer, u64 offset */
 	PMWC_SET_LINE_WIDTH = 51, /* f32 */
+	PMWC_SET_VISIBILITY = 53, /* u32 MTLVisibilityResultMode, u32 pad, u64 offset */
 	PMWC_USE_RESOURCE = 52,	/* u32 encoder (0 compute, 1 render), u32 MTLResourceUsage, u32 MTLRenderStages, u32 texture?, u64 handle */
 };
 
-/* PMWC_RENDER_BEGIN: the attachments of the pass */
+/* PMWC_RENDER_BEGIN: the attachments of the pass; visibility = the buffer of visibilityResultBuffer (0: none), vis_type = visibilityResultType (0 reset, 1 accumulate) */
 typedef struct { uint64_t tex, level, slice; uint32_t load, store; double clear[4]; } pmw_color_att;
-typedef struct { pmw_color_att color[8]; uint64_t depth_tex; uint32_t depth_load, depth_store; double depth_clear; uint64_t stencil_tex; uint32_t stencil_load, stencil_store, stencil_clear, pad; } pmw_render_pass;
+typedef struct { pmw_color_att color[8]; uint64_t depth_tex; uint32_t depth_load, depth_store; double depth_clear; uint64_t stencil_tex; uint32_t stencil_load, stencil_store, stencil_clear, pad; uint64_t visibility; uint32_t vis_type, pad2; } pmw_render_pass;
 /* PMW_RENDER_PSO_NEW */
 typedef struct { uint32_t format, blending, src_rgb, dst_rgb, rgb_op, src_a, dst_a, a_op, write_mask; } pmw_blend;
 typedef struct { uint64_t vertex_fn, fragment_fn; uint32_t samples, depth_format, stencil_format, pad; pmw_blend color[8]; } pmw_render_desc;

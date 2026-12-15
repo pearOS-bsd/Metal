@@ -526,7 +526,7 @@ static pmw_stencil pear_stencil(MTLStencilDescriptor *x)
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)x { float a[4] = { r, g, b, x }; pmw_rec(_l, PMWC_SET_BLEND_COLOR, a, 16); }
 - (void)setDepthBias:(float)b slopeScale:(float)s clamp:(float)c { float a[3] = { b, s, c }; pmw_rec(_l, PMWC_SET_DEPTH_BIAS, a, 12); }
 - (void)setDepthClipMode:(MTLDepthClipMode)m { uint32_t a = (uint32_t)m; pmw_rec(_l, PMWC_SET_DEPTH_CLIP, &a, 4); }
-- (void)setVisibilityResultMode:(MTLVisibilityResultMode)m offset:(NSUInteger)o {}
+- (void)setVisibilityResultMode:(MTLVisibilityResultMode)m offset:(NSUInteger)o { struct { uint32_t m, pad; uint64_t o; } a = { (uint32_t)m, 0, o }; pmw_rec(_l, PMWC_SET_VISIBILITY, &a, sizeof a); }
 - (void)drawPrimitives:(MTLPrimitiveType)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)ic baseInstance:(NSUInteger)bi { struct { uint32_t p, pad; uint64_t s, n, ic, bi; } a = { (uint32_t)p, 0, s, n, ic, bi }; pmw_rec(_l, PMWC_DRAW, &a, sizeof a); }
 - (void)drawPrimitives:(MTLPrimitiveType)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)ic { [self drawPrimitives:p vertexStart:s vertexCount:n instanceCount:ic baseInstance:0]; }
 - (void)drawPrimitives:(MTLPrimitiveType)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n { [self drawPrimitives:p vertexStart:s vertexCount:n instanceCount:1 baseInstance:0]; }
@@ -668,6 +668,8 @@ static CFTimeInterval pear_now(void)
 	}
 	if (d.depthAttachment.texture) { [self pear_keep:d.depthAttachment.texture]; p.depth_tex = ((PearMTLTexture *)d.depthAttachment.texture)->_h; p.depth_load = (uint32_t)d.depthAttachment.loadAction; p.depth_store = (uint32_t)d.depthAttachment.storeAction; p.depth_clear = d.depthAttachment.clearDepth; }
 	if (d.stencilAttachment.texture) { [self pear_keep:d.stencilAttachment.texture]; p.stencil_tex = ((PearMTLTexture *)d.stencilAttachment.texture)->_h; p.stencil_load = (uint32_t)d.stencilAttachment.loadAction; p.stencil_store = (uint32_t)d.stencilAttachment.storeAction; p.stencil_clear = d.stencilAttachment.clearStencil; }
+	id<MTLBuffer> vb = [d valueForKey:@"visibilityResultBuffer"];
+	if ([(id)vb isKindOfClass:[PearMTLBuffer class]]) { [self pear_keep:vb]; p.visibility = ((PearMTLBuffer *)vb)->_h; if ([d respondsToSelector:NSSelectorFromString(@"visibilityResultType")]) p.vis_type = (uint32_t)[[d valueForKey:@"visibilityResultType"] unsignedIntegerValue]; }
 	return [NSData dataWithBytes:&p length:sizeof p];
 }
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d
