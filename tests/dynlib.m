@@ -56,7 +56,7 @@ int main(void)
 		dev = MTLCreateSystemDefaultDevice();
 		if (!dev) { printf("device (none)\n"); return 0; }
 		queue = [dev newCommandQueue];
-		printf("supportsDynamicLibraries %d\n", (int)dev.supportsDynamicLibraries);
+		if (!dev.supportsDynamicLibraries) { printf("this device does not support dynamic libraries\n"); return 0; }
 		NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"dynlib-%d", getpid()]];
 		[[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
 		NSString *install = [dir stringByAppendingPathComponent:@"libdyl.metallib"];
