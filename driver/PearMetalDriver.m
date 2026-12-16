@@ -97,6 +97,38 @@ static NSError *pmw_error(NSString *what, NSData *a) { return [NSError errorWith
 - (instancetype)initWithDevice:(id<MTLDevice>)d;
 @end
 
+/* MTLDynamicLibrary: a library of type dynamic that was made into one (newDynamicLibrary:error:), or read from a file written by serializeToURL:error:.  It lives in the helper
+ * (metal2vulkan-runtime's DynamicLibrary); a pipeline links it by its handle. */
+@interface PearMTLDynamicLibrary : NSObject <MTLDynamicLibrary>
+{ @public id<MTLDevice> _device; NSString *_label, *_installName; uint64_t _h; }
+@end
+@implementation PearMTLDynamicLibrary
+- (void)dealloc { pmw_release(_h); [_label release]; [_installName release]; [super dealloc]; }
+- (id<MTLDevice>)device { return _device; }
+- (NSString *)label { return _label; }
+- (void)setLabel:(NSString *)l { [_label release]; _label = [l copy]; }
+- (NSString *)installName { return _installName; }
+- (BOOL)serializeToURL:(NSURL *)url error:(NSError **)e
+{
+	NSMutableData *q = [NSMutableData dataWithBytes:&_h length:8]; const char *p = [url.path UTF8String]; [q appendBytes:p length:strlen(p) + 1];
+	NSData *a = nil;
+	if (pmw_send(PMW_DYNLIB_SERIALIZE, q.bytes, q.length, &a, nil) != 0) { if (e) *e = pmw_library_error(3, a ? [[[NSString alloc] initWithData:a encoding:NSUTF8StringEncoding] autorelease] : @"no Vulkan helper"); return NO; }
+	return YES;
+}
+@end
+/* the dynamic libraries a pipeline stage links: those its library was compiled against, then the preloaded ones (ours only) */
+static NSArray *pear_dylibs(NSArray *a, NSArray *b)
+{
+	NSMutableArray *r = [NSMutableArray array];
+	for (NSArray *l in @[ a ?: @[], b ?: @[] ]) for (id x in l) if ([x isKindOfClass:[PearMTLDynamicLibrary class]]) [r addObject:x];
+	return r;
+}
+static void pear_append_dylibs(NSMutableData *q, NSArray *l)
+{
+	uint32_t n = (uint32_t)l.count; [q appendBytes:&n length:4];
+	for (PearMTLDynamicLibrary *d in l) [q appendBytes:&d->_h length:8];
+}
+
 @interface PearMTLDevice : MTLIOAccelDevice <MTLDevice>
 { unsigned _acc; }
 @end
@@ -289,7 +321,7 @@ static void pear_shm_name(char *name, size_t n) { static int k; snprintf(name, n
 
 /* ---- libraries, functions, pipelines: objects of the helper, named by a handle ---- */
 @interface PearMTLFunction : NSObject <MTLFunction>
-{ @public id<MTLDevice> _device; NSString *_name, *_label; uint64_t _h; MTLFunctionType _type; }
+{ @public id<MTLDevice> _device; NSString *_name, *_label; uint64_t _h; MTLFunctionType _type; NSArray *_dylibs; /* the dynamic libraries its library was compiled against */ }
 @end
 @implementation PearMTLFunction
 - (void)dealloc { pmw_release(_h); [_name release]; [_label release]; [super dealloc]; }
@@ -307,15 +339,15 @@ static void pear_shm_name(char *name, size_t n) { static int k; snprintf(name, n
 @end
 
 @interface PearMTLLibrary : NSObject <MTLLibrary>
-{ @public id<MTLDevice> _device; NSString *_label, *_installName; NSArray<NSString *> *_names; uint64_t _h; }
+{ @public id<MTLDevice> _device; NSString *_label, *_installName; NSArray<NSString *> *_names; NSArray *_dylibs; MTLLibraryType _libType; uint64_t _h; }
 @end
 @implementation PearMTLLibrary
-- (void)dealloc { pmw_release(_h); [_names release]; [_label release]; [_installName release]; [super dealloc]; }
+- (void)dealloc { pmw_release(_h); [_names release]; [_label release]; [_installName release]; [_dylibs release]; [super dealloc]; }
 - (id<MTLDevice>)device { return _device; }
 - (NSString *)label { return _label; }
 - (void)setLabel:(NSString *)l { [_label release]; _label = [l copy]; }
 - (NSArray<NSString *> *)functionNames { return _names; }
-- (MTLLibraryType)type { return MTLLibraryTypeExecutable; }
+- (MTLLibraryType)type { return _libType; }
 - (NSString *)installName { return _installName; }
 /* the bytes of a value of a MTLDataType (scalars and vectors of 2, 3, 4: packed) */
 static size_t pear_datatype_size(NSUInteger t)
@@ -349,7 +381,7 @@ static size_t pear_datatype_size(NSUInteger t)
 	}
 	NSData *a = nil;
 	if (pmw_send(PMW_FUNCTION_NEW, q.bytes, q.length, &a, nil) != 0) return nil;
-	PearMTLFunction *f = [[PearMTLFunction alloc] init]; f->_device = _device; f->_name = [(spname.length ? spname : name) copy]; f->_h = pmw_u64(a, 0); f->_type = (MTLFunctionType)pmw_u32(a, 8);
+	PearMTLFunction *f = [[PearMTLFunction alloc] init]; f->_device = _device; f->_name = [(spname.length ? spname : name) copy]; f->_h = pmw_u64(a, 0); f->_type = (MTLFunctionType)pmw_u32(a, 8); f->_dylibs = [_dylibs retain];
 	return f;
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name { return [self pear_functionWithName:name constants:nil specializedName:nil]; }
@@ -915,10 +947,10 @@ static void pear_listener_hook(void);
 - (id<MTLLibrary>)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)o error:(NSError **)e
 {
 	if (e) *e = nil;
-	if (o && [o respondsToSelector:@selector(libraryType)] && o.libraryType != MTLLibraryTypeExecutable) {
-		if (e) *e = pmw_library_error(1, @"dynamic libraries are not supported");
-		return nil;
-	}
+	BOOL dynamic = o && [o respondsToSelector:@selector(libraryType)] && o.libraryType == MTLLibraryTypeDynamic;
+	NSArray *links = (o && [o respondsToSelector:@selector(libraries)]) ? o.libraries : nil;
+	/* as Metal: a dynamic library needs an install name */
+	if (dynamic && !o.installName.length) { if (e) *e = pmw_library_error(1, @"installName is required for a dynamic library"); return nil; }
 	uint32_t head[3] = { o ? (uint32_t)o.languageVersion : 0, 0, 0 };
 	/* either says it: macOS 15 added mathMode (0: safe), and setting fastMathEnabled = NO does not have to change what it answers */
 	if (o && (!o.fastMathEnabled || ([o respondsToSelector:@selector(mathMode)] && o.mathMode == 0))) head[1] |= 1;
@@ -929,6 +961,12 @@ static void pear_listener_hook(void);
 		const char *m = [[NSString stringWithFormat:@"%@=%@", name, [macros objectForKey:name]] UTF8String];
 		[q appendBytes:m length:strlen(m) + 1];
 	}
+	/* dynamic libraries (pmw.h PMW_LIBRARY_SOURCE): flags 2 + the install name; flags 4 + the install names of the libraries it is linked against */
+	if (dynamic) { head[1] |= 2; }
+	if (links.count) { head[1] |= 4; }
+	[q replaceBytesInRange:NSMakeRange(0, sizeof head) withBytes:head];
+	if (dynamic) { const char *n = [o.installName UTF8String]; [q appendBytes:n length:strlen(n) + 1]; }
+	if (links.count) { uint32_t nl = (uint32_t)links.count; [q appendBytes:&nl length:4]; for (id l in links) { const char *n = [[l installName] UTF8String]; [q appendBytes:n length:strlen(n) + 1]; } }
 	[q appendData:[source dataUsingEncoding:NSUTF8StringEncoding]];
 	NSData *a = nil;
 	if (pmw_send(PMW_LIBRARY_SOURCE, q.bytes, q.length, &a, nil) != 0) {
@@ -938,7 +976,10 @@ static void pear_listener_hook(void);
 	/* a library with warnings comes without an error, as on the Mac (measured on macOS 15: a #warning leaves the error nil) */
 	size_t warnings = pmw_u32(a, 8);
 	if (12 + warnings > a.length) warnings = 0;
-	return [self pear_libraryWithAnswer:a namesAt:12 + warnings];
+	PearMTLLibrary *lib = [self pear_libraryWithAnswer:a namesAt:12 + warnings];
+	if (dynamic) { lib->_libType = MTLLibraryTypeDynamic; lib->_installName = [o.installName copy]; }
+	lib->_dylibs = [links copy];
+	return lib;
 }
 - (void)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)o completionHandler:(MTLNewLibraryCompletionHandler)h
 {
@@ -962,24 +1003,50 @@ static void pear_listener_hook(void);
 - (id<MTLLibrary>)newLibraryWithFile:(NSString *)path error:(NSError **)e { return [self newLibraryWithURL:[NSURL fileURLWithPath:path] error:e]; }
 - (id<MTLLibrary>)newDefaultLibraryWithBundle:(NSBundle *)bundle error:(NSError **)e { NSString *p = [bundle pathForResource:@"default" ofType:@"metallib"]; if (!p) { if (e) *e = pmw_error(@"no default.metallib", nil); return nil; } return [self newLibraryWithFile:p error:e]; }
 - (id<MTLLibrary>)newDefaultLibrary { return [self newDefaultLibraryWithBundle:[NSBundle mainBundle] error:NULL]; }
+- (id<MTLDynamicLibrary>)newDynamicLibrary:(id<MTLLibrary>)library error:(NSError **)e
+{
+	if (e) *e = nil;
+	if (![(id)library isKindOfClass:[PearMTLLibrary class]] || ((PearMTLLibrary *)library)->_libType != MTLLibraryTypeDynamic || !((PearMTLLibrary *)library)->_installName.length) {
+		if (e) *e = pmw_library_error(1, @"Library must have type MTLLibraryTypeDynamic and an install name to create a dynamic library");
+		return nil;
+	}
+	PearMTLLibrary *l = (PearMTLLibrary *)library; NSData *a = nil;
+	if (pmw_send(PMW_DYNLIB_NEW, &l->_h, 8, &a, nil) != 0) { if (e) *e = pmw_error(@"dynamic library", a); return nil; }
+	PearMTLDynamicLibrary *d = [[PearMTLDynamicLibrary alloc] init]; d->_device = self; d->_h = pmw_u64(a, 0); d->_installName = [l->_installName copy];
+	return d;
+}
+- (void)newDynamicLibrary:(id<MTLLibrary>)library completionHandler:(void (^)(id<MTLDynamicLibrary>, NSError *))h { NSError *e = nil; id d = [self newDynamicLibrary:library error:&e]; h(d, e); [d release]; }
+- (id<MTLDynamicLibrary>)newDynamicLibraryWithURL:(NSURL *)url error:(NSError **)e
+{
+	if (e) *e = nil;
+	NSMutableData *q = [NSMutableData data]; const char *p = [url.path UTF8String]; [q appendBytes:p length:strlen(p) + 1]; NSData *a = nil;
+	if (pmw_send(PMW_DYNLIB_FILE, q.bytes, q.length, &a, nil) != 0) { if (e) *e = pmw_error(@"dynamic library", a); return nil; }
+	PearMTLDynamicLibrary *d = [[PearMTLDynamicLibrary alloc] init]; d->_device = self; d->_h = pmw_u64(a, 0);
+	d->_installName = [[NSString alloc] initWithUTF8String:(const char *)a.bytes + 8];
+	return d;
+}
+- (void)newDynamicLibraryWithURL:(NSURL *)url completionHandler:(void (^)(id<MTLDynamicLibrary>, NSError *))h { NSError *e = nil; id d = [self newDynamicLibraryWithURL:url error:&e]; h(d, e); [d release]; }
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)f error:(NSError **)e { return [self pear_computeWithFunction:f linked:nil error:e]; }
 /* a kernel and the functions it links (MTLLinkedFunctions.functions and .privateFunctions): the helper numbers their handles among them */
-- (id<MTLComputePipelineState>)pear_computeWithFunction:(id<MTLFunction>)f linked:(MTLLinkedFunctions *)lk error:(NSError **)e
+- (id<MTLComputePipelineState>)pear_computeWithFunction:(id<MTLFunction>)f linked:(MTLLinkedFunctions *)lk error:(NSError **)e { return [self pear_computeWithFunction:f linked:lk preloaded:nil error:e]; }
+- (id<MTLComputePipelineState>)pear_computeWithFunction:(id<MTLFunction>)f linked:(MTLLinkedFunctions *)lk preloaded:(NSArray *)preloaded error:(NSError **)e
 {
 	if (![(id)f isKindOfClass:[PearMTLFunction class]]) { if (e) *e = pmw_error(@"compute pipeline: no function", nil); return nil; }
 	NSMutableData *q = [NSMutableData data]; uint64_t fh = ((PearMTLFunction *)f)->_h; [q appendBytes:&fh length:8]; NSData *a = nil;
-	if (lk.functions.count || lk.privateFunctions.count) {
+	NSArray *dyl = pear_dylibs(((PearMTLFunction *)f)->_dylibs, preloaded);
+	if (lk.functions.count || lk.privateFunctions.count || dyl.count) {
 		for (NSArray *l in @[ lk.functions ?: @[], lk.privateFunctions ?: @[] ]) {
 			uint32_t n = (uint32_t)l.count; [q appendBytes:&n length:4];
 			for (id g in l) { uint64_t gh = [(id)g isKindOfClass:[PearMTLFunction class]] ? ((PearMTLFunction *)g)->_h : 0; [q appendBytes:&gh length:8]; }
 		}
+		pear_append_dylibs(q, dyl);	/* the dynamic libraries it links (pmw.h PMW_COMPUTE_PSO_NEW) */
 	}
 	if (pmw_send(PMW_COMPUTE_PSO_NEW, q.bytes, q.length, &a, nil) != 0) { if (e) *e = pmw_error(@"compute pipeline", a); return nil; }
 	PearMTLComputePipelineState *p = [[PearMTLComputePipelineState alloc] init]; p->_device = self; p->_h = pmw_u64(a, 0); p->_maxThreads = pmw_u32(a, 8); p->_width = pmw_u32(a, 12); p->_staticTG = pmw_u32(a, 16);
 	return p;
 }
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)f options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; return [self newComputePipelineStateWithFunction:f error:e]; }
-- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; NSError *miss = pear_archive_miss(d, o, pear_compute_key(d)); if (miss) { if (e) *e = miss; return nil; } id p = [self pear_computeWithFunction:d.computeFunction linked:d.linkedFunctions error:e]; if (p) ((PearMTLComputePipelineState *)p)->_icb = [[d valueForKey:@"supportIndirectCommandBuffers"] boolValue]; return p; }
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)o reflection:(MTLAutoreleasedComputePipelineReflection *)r error:(NSError **)e { if (r) *r = nil; NSError *miss = pear_archive_miss(d, o, pear_compute_key(d)); if (miss) { if (e) *e = miss; return nil; } id p = [self pear_computeWithFunction:d.computeFunction linked:d.linkedFunctions preloaded:d.preloadedLibraries error:e]; if (p) ((PearMTLComputePipelineState *)p)->_icb = [[d valueForKey:@"supportIndirectCommandBuffers"] boolValue]; return p; }
 - (void)newComputePipelineStateWithFunction:(id<MTLFunction>)f completionHandler:(MTLNewComputePipelineStateCompletionHandler)h { NSError *e = nil; id p = [self newComputePipelineStateWithFunction:f error:&e]; h(p, e); [p release]; }
 - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)d
 {
@@ -1011,6 +1078,9 @@ static void pear_listener_hook(void);
 		[q appendBytes:&n length:4]; [q appendData:hs];
 		if (getenv("PEAR_METAL_LIST")) { char b[400]; snprintf(b, sizeof b, "PearMetalDriver: pipeline %s / %s stage %d linked %u (object %s; functions %lu private %lu binary %lu; class of first %s)\n", [((PearMTLFunction *)d.vertexFunction)->_name UTF8String], d.fragmentFunction ? [((PearMTLFunction *)d.fragmentFunction)->_name UTF8String] : "-", st, n, lf ? object_getClassName(lf) : "nil", (unsigned long)lf.functions.count, (unsigned long)lf.privateFunctions.count, (unsigned long)lf.binaryFunctions.count, lf.functions.count ? object_getClassName(lf.functions[0]) : "-"); say(b); }
 	}
+	/* the dynamic libraries of each stage (preloaded ones, and those its function's library was compiled against): u32 count, the dynamic library handles */
+	{ NSArray *vd2 = pear_dylibs(((PearMTLFunction *)d.vertexFunction)->_dylibs, d.vertexPreloadedLibraries), *fd2 = pear_dylibs(d.fragmentFunction ? ((PearMTLFunction *)d.fragmentFunction)->_dylibs : nil, d.fragmentPreloadedLibraries);
+	  if (vd2.count || fd2.count) { pear_append_dylibs(q, vd2); pear_append_dylibs(q, fd2); } }
 	NSData *a = nil; if (pmw_send(PMW_RENDER_PSO_NEW, q.bytes, q.length, &a, nil) != 0) { if (e) *e = pmw_error(@"render pipeline", a); return nil; }
 	PearMTLRenderPipelineState *p = [[PearMTLRenderPipelineState alloc] init]; p->_device = self; p->_h = pmw_u64(a, 0); p->_icb = [[d valueForKey:@"supportIndirectCommandBuffers"] boolValue]; return p;
 }

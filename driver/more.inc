@@ -386,7 +386,7 @@ static uint64_t pear_memsize(void)
 - (BOOL)supportsPrimitiveMotionBlur { return NO; }
 - (BOOL)supportsFunctionPointers { return YES; }	/* compute: function handles and visible function tables (the helper's metal2vulkan-runtime) */
 - (BOOL)supportsFunctionPointersFromRender { return YES; }	/* vertex and fragment stages too */
-- (BOOL)supportsDynamicLibraries { return NO; }	/* the base class says yes; newDynamicLibrary: is not implemented */
+- (BOOL)supportsDynamicLibraries { return YES; }	/* newDynamicLibrary:, newDynamicLibraryWithURL:, the libraries of a library's compile options and preloadedLibraries (the helper's DynamicLibrary) */
 - (uint64_t)recommendedMaxWorkingSetSize { return pear_memsize() / 4 * 3; }
 - (uint64_t)sharedMemorySize { return pear_memsize(); }
 @end
