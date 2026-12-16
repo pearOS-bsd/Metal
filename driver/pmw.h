@@ -29,16 +29,22 @@ enum pmw_op {
 	PMW_TEXTURE_VIEW_FULL = 17, /* u64 texture, u32 format, u32 type, u32 has swizzle, u32 r g b a, u64 level, levels, slice, slices -> u64 handle, u64 resource id */
 	PMW_LIBRARY_NEW = 20,	/* the metallib (or AIR bitcode) bytes -> u64 handle, then the function names (NUL-separated) */
 	PMW_LIBRARY_FILE = 22,	/* a metallib path (NUL-terminated) the helper reads itself (a system library such as QuartzCore's, for a native client) -> as PMW_LIBRARY_NEW */
-	PMW_LIBRARY_SOURCE = 23, /* Metal Shading Language (newLibraryWithSource:): u32 MTLLanguageVersion (0: newest), u32 flags (1: no fast math), u32 n, n x "NAME=VALUE" (NUL-terminated), the source (the rest)
+	PMW_LIBRARY_SOURCE = 23, /* Metal Shading Language (newLibraryWithSource:): u32 MTLLanguageVersion (0: newest), u32 flags (1: no fast math, 2: a dynamic library, 4: linked against dynamic libraries), u32 n, n x "NAME=VALUE" (NUL-terminated), [flags 2: the install name (NUL-terminated)] [flags 4: u32 count, the install names (NUL-terminated)], the source (the rest)
 				  * -> u64 handle, u32 length of the compiler's warnings, the warnings, the function names (NUL-separated); a failure's error text is the compiler's diagnostics */
+	PMW_DYNLIB_NEW = 24,	/* u64 library (made with options.libraryType dynamic) -> u64 handle: newDynamicLibrary:error: */
+	PMW_DYNLIB_FILE = 25,	/* path (NUL-terminated) -> u64 handle, the install name (NUL-terminated): newDynamicLibraryWithURL:error: */
+	PMW_DYNLIB_SERIALIZE = 26, /* u64 dynamic library, path (NUL-terminated) -> nothing: serializeToURL:error: */
 	PMW_FUNCTION_NEW = 21,	/* u64 library, name (NUL-terminated) -> u64 handle, u32 function type (MTLFunctionType) */
-	PMW_COMPUTE_PSO_NEW = 30, /* u64 function -> u64 handle, u32 maxTotalThreadsPerThreadgroup, u32 threadExecutionWidth, u32 static threadgroup memory */
+	PMW_COMPUTE_PSO_NEW = 30, /* u64 function [, u32 n, n x u64 linked function, u32 m, m x u64 private function [, u32 k, k x u64 dynamic library]] -> u64 handle, u32 maxTotalThreadsPerThreadgroup, u32 threadExecutionWidth, u32 static threadgroup memory */
 	PMW_RENDER_PSO_NEW = 31,  /* pmw_render_desc [, u32 n, n x {u32 attribute, MTLVertexFormat, offset, buffer}, u32 m, m x {u32 buffer, stride, MTLVertexStepFunction, step rate}] -> u64 handle */
 	PMW_SAMPLER_NEW = 32,	/* pmw_sampler_desc -> u64 handle */
 	PMW_DEPTH_STENCIL_NEW = 33, /* pmw_depth_stencil_desc -> u64 handle */
 	PMW_ARGENC_NEW = 34,	/* u64 function, u32 buffer index -> u64 handle, u64 encodedLength, u64 alignment */
 	PMW_ARGENC_ARGS = 35,	/* u32 n, n x {u32 dataType, index, arrayLength, access, textureType, constantBlockAlignment} -> as PMW_ARGENC_NEW */
 	PMW_ARGENC_SET = 36,	/* u64 encoder, u64 argument buffer, u64 offset, u32 kind (0 buffer, 1 texture, 2 sampler, 3 constant), u32 index, u64 object, u64 object offset -> kind 3: u64 the constant's offset in the buffer */
+	PMW_FUNCTION_HANDLE = 37, /* u64 compute pipeline, u64 function -> u32 found (0: nil), u64 handle: functionHandleWithFunction: */
+	PMW_VFT_NEW = 38,	/* u64 compute pipeline, u64 function count -> u64 table, u64 resource id, u64 allocated size: newVisibleFunctionTableWithDescriptor: */
+	PMW_VFT_SET = 39,	/* u64 table, u32 first, u32 n, n x u64 function handle (0: null entry) -> nothing */
 	PMW_COMMIT = 40,	/* u64 queue id (the driver's), the command list (pmw_cmd records) -> u64 submission id */
 	PMW_WAIT = 41,		/* u64 submission id -> u32 MTLCommandBufferStatus, error text */
 };
@@ -80,12 +86,14 @@ enum pmw_cmd_code {
 	PMWC_DRAW_INDIRECT = 49, /* u32 primitive, u32 pad, u64 buffer, u64 offset */
 	PMWC_DRAW_INDEXED_INDIRECT = 50, /* u32 primitive, u32 indexType, u64 indexBuffer, u64 indexOffset, u64 buffer, u64 offset */
 	PMWC_SET_LINE_WIDTH = 51, /* f32 */
+	PMWC_SET_VISIBILITY = 53, /* u32 MTLVisibilityResultMode, u32 pad, u64 offset */
+	PMWC_SET_VFT = 54,	/* u32 stage (0 compute), u32 index, u64 table (0: unbind): setVisibleFunctionTable:atBufferIndex: */
 	PMWC_USE_RESOURCE = 52,	/* u32 encoder (0 compute, 1 render), u32 MTLResourceUsage, u32 MTLRenderStages, u32 texture?, u64 handle */
 };
 
-/* PMWC_RENDER_BEGIN: the attachments of the pass */
+/* PMWC_RENDER_BEGIN: the attachments of the pass; visibility = the buffer of visibilityResultBuffer (0: none), vis_type = visibilityResultType (0 reset, 1 accumulate) */
 typedef struct { uint64_t tex, level, slice; uint32_t load, store; double clear[4]; } pmw_color_att;
-typedef struct { pmw_color_att color[8]; uint64_t depth_tex; uint32_t depth_load, depth_store; double depth_clear; uint64_t stencil_tex; uint32_t stencil_load, stencil_store, stencil_clear, pad; } pmw_render_pass;
+typedef struct { pmw_color_att color[8]; uint64_t depth_tex; uint32_t depth_load, depth_store; double depth_clear; uint64_t stencil_tex; uint32_t stencil_load, stencil_store, stencil_clear, pad; uint64_t visibility; uint32_t vis_type, pad2; } pmw_render_pass;
 /* PMW_RENDER_PSO_NEW */
 typedef struct { uint32_t format, blending, src_rgb, dst_rgb, rgb_op, src_a, dst_a, a_op, write_mask; } pmw_blend;
 typedef struct { uint64_t vertex_fn, fragment_fn; uint32_t samples, depth_format, stencil_format, pad; pmw_blend color[8]; } pmw_render_desc;

@@ -104,4 +104,34 @@ bool quad_is_first() __PEAR_CONVERGENT("air.quad_is_first");
 
 } // namespace metal
 
+// Modified for pearOS: visible function tables.  The table is an AIR handle (a pointer in the device address space, the kernel argument "air.visible_function_table"); an entry is the
+// function pointer air.get_function_pointer_visible_function_table answers, a call through it is an indirect call that the translation resolves among the [[visible]] functions.
+typedef void (*__msl_vft_function)();
+__msl_vft_function __msl_vft_entry(device void *, uint) __asm__("air.get_function_pointer_visible_function_table");
+uint __msl_vft_size(device void *) __asm__("air.get_size_visible_function_table");
+bool __msl_vft_is_null(device void *) __asm__("air.is_null_visible_function_table");
+
+namespace metal {
+
+template <class F> struct visible_function_table;
+
+template <class R, class... A> struct visible_function_table<R(A...)> {
+    device void *__h;
+    typedef R (*function_type)(A...);
+    function_type operator[](uint index) const
+    {
+        return (function_type)__msl_vft_entry(__h, index);
+    }
+    uint size() const
+    {
+        return __msl_vft_size(__h);
+    }
+    bool is_null() const
+    {
+        return __msl_vft_is_null(__h);
+    }
+};
+
+} // namespace metal
+
 #endif
