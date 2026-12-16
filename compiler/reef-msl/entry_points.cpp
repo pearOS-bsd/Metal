@@ -895,6 +895,10 @@ bool EntryBuilder::buildEntryPoint(const clang::FunctionDecl* function, int kind
 
 }
 
+// Modified for pearOS: with dynamic libraries (pear-msl --mangled-visible) a visible function keeps its mangled C++ name (what a dynamic library exports and a client imports,
+// as Apple's AIR linker lists them: "_Z9dyl_scalef"); without them it is linked by its plain name, as a function table's entries are.
+bool mangledVisible = false;
+
 bool buildEntryPoints(clang::ASTContext& context, clang::CodeGenerator& code, clang::DiagnosticsEngine& diagnostics,
                       std::vector<EntryPoint>& entries)
 {
@@ -923,6 +927,8 @@ bool buildEntryPoints(clang::ASTContext& context, clang::CodeGenerator& code, cl
                     llvm::Function* declared = builder.module().getFunction(builder.code().GetMangledName(clang::GlobalDecl(function)));
                     if (!declared || !declared->isDeclaration())
                         continue;
+                    if (mangledVisible)
+                        continue;
                     const std::string name = function->getNameAsString();
                     llvm::Function* other = builder.module().getFunction(name);
                     if (other && other != declared) {
@@ -941,7 +947,7 @@ bool buildEntryPoints(clang::ASTContext& context, clang::CodeGenerator& code, cl
                     ok = false;
                     continue;
                 }
-                const std::string name = function->getNameAsString();
+                const std::string name = mangledVisible ? defined->getName().str() : function->getNameAsString();
                 if (llvm::Function* other = builder.module().getFunction(name); other && other != defined) {
                     if (!other->isDeclaration()) {
                         builder.fail(function, "the visible function name '" + name + "' is taken");
@@ -951,7 +957,8 @@ bool buildEntryPoints(clang::ASTContext& context, clang::CodeGenerator& code, cl
                     other->replaceAllUsesWith(defined);
                     other->eraseFromParent();
                 }
-                defined->setName(name);
+                if (!mangledVisible)
+                    defined->setName(name);
                 defined->setLinkage(llvm::GlobalValue::ExternalLinkage);
                 entry.name = name;
                 entry.kind = 5;
