@@ -540,6 +540,18 @@ bool EntryBuilder::addParameter(int kind, const clang::ParmVarDecl* parameter, s
         return true;
     }
 
+    // Modified for pearOS: a visible function table is a handle in the device address space, as a texture is (AIR: "air.visible_function_table", a location index).
+    if (metalTemplate(type, "visible_function_table")) {
+        result.kind = Parameter::Memory;
+        Argument argument;
+        argument.type = llvm::PointerType::get(m_llvm, 1);
+        argument.nonnull = true;
+        argument.metadata.push_back(text("air.visible_function_table"));
+        location("buffer", argument);
+        add(std::move(argument), typeName(type));
+        return true;
+    }
+
     if (type->isPointerType() || type->isReferenceType()) {
         const clang::QualType pointee = type->getPointeeType();
         const clang::LangAS space = pointee.getAddressSpace();

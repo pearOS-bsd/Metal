@@ -50,7 +50,7 @@ int main(void)
 		id<MTLVisibleFunctionTable> tbl = [pso newVisibleFunctionTableWithDescriptor:td];
 		SAY(tbl != nil, "a table of 3 entries");
 		SAY(tbl.storageMode == MTLStorageModeShared && tbl.resourceOptions == 512, "table: storage %d, options %d", (int)tbl.storageMode, (int)tbl.resourceOptions);
-		SAY(tbl.allocatedSize == 256, "table: allocated size %d", (int)tbl.allocatedSize);
+		SAY(tbl.allocatedSize == 256 + 8 * 3, "table: allocated size %d", (int)tbl.allocatedSize);
 		[tbl setFunction:ha atIndex:0]; [tbl setFunction:hd atIndex:1]; [tbl setFunction:hs atIndex:2];
 
 		id<MTLBuffer> out = [dev newBufferWithLength:6 * 4 options:MTLResourceStorageModeShared];
