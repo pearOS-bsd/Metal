@@ -19,6 +19,7 @@ Mac program -> Metal.framework (Apple) -> PearMetalDriver (MTLDevice, MTLBuffer,
 | LIBRARY_NEW | metallib / AIR bytes | u64 handle, function names |
 | LIBRARY_SOURCE | u32 language version, u32 flags, macros, Metal source (`docs/MSL.md`) | u64 handle, the compiler's warnings, function names |
 | FUNCTION_NEW | u64 library, name | u64 handle, u32 MTLFunctionType |
+| DYNLIB_NEW / DYNLIB_FILE / DYNLIB_SERIALIZE | u64 library; path; u64 dynamic library and path | u64 handle; u64 handle and install name; nothing |
 | COMPUTE_PSO_NEW | u64 function | u64 handle, max threads per threadgroup, execution width, static threadgroup memory |
 | COMMIT | u64 queue id, the command list | u64 submission id |
 | WAIT | u64 submission id | u32 MTLCommandBufferStatus, error text |
@@ -46,3 +47,5 @@ A buffer is POSIX shared memory: the driver `shm_open`s a fresh name, sizes it t
 2026-12-15: compute pipelines take an optional list of linked functions (`PMW_COMPUTE_PSO_NEW`: `u32 n`, handles, `u32 m`, private handles); `PMW_FUNCTION_HANDLE`, `PMW_VFT_NEW`, `PMW_VFT_SET` and the record `PMWC_SET_VFT` carry function handles and visible function tables.  The helper must be the build of `metal2vulkan` branch `feature/metal-r4` or later: `feature/metal-r3` was based before rows 7 to 12 and lacked the constant of `PMWC_SET_VISIBILITY`, so its match swallowed every later record.
 
 2026-12-16: `PMW_FUNCTION_HANDLE` and `PMW_VFT_NEW` take an optional trailing `u32 MTLRenderStages` (1 vertex, 2 fragment) when the pipeline is a render pipeline; `PMWC_SET_VFT` carries the stage (0 compute, 1 vertex, 2 fragment).  `FUNCTION_NEW` answers 5 / 6 / 7 / 8 for visible / intersection / mesh / object functions (it answered 0, so a handle's `functionType` was wrong).  Run: `tests/functiontable` all ok on the build VM.
+
+2026-12-16: dynamic libraries.  `PMW_LIBRARY_SOURCE` flags 2 (dynamic: install name follows the macros) and 4 (linked against: count and install names); `PMW_DYNLIB_NEW` (24), `PMW_DYNLIB_FILE` (25), `PMW_DYNLIB_SERIALIZE` (26); `PMW_COMPUTE_PSO_NEW` takes `u32 k, k x dynamic library` after the private functions, `PMW_RENDER_PSO_NEW` one such list per stage after the linked functions.  Needs `metal2vulkan` `feature/metal-r4` at 4357efa or later (the helper now depends on `metal2vulkan-devtools` for the metallib writer).
