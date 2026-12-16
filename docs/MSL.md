@@ -15,6 +15,9 @@ On a Mac, Metal.framework sends source to `MTLCompilerService`, a process of its
 * **Errors:** `MTLLibraryErrorDomain`, code 3 (compile failure) with clang's diagnostics (`program_source:LINE:COL: error: ...`) as the description.  A program with warnings gives a library and no error, as measured on a Mac (macOS 15).
 * **Tests:** `tests/msl/probe.py SOCKET tests/msl/ops.metal` on FreeBSD (no Mac stack): every kernel of texture, SIMD-group, atomic, math, integer and pack operations must make a pipeline (14 of 14 on 2026-12-14, lavapipe).  `tests/msl.m`, the same program on a Mac (CI) and on pearOS.  `tests/features`, `tests/objects`, `tests/state`, `tests/nocopy` pass on pearOS with their shaders compiled from source.
 
+## Function tables
+`visible_function_table<R(A...)>` is a template of `compiler/reef-msl/include/metal_compute` (`Modified for pearOS`): a kernel or fragment argument with `[[buffer(n)]]` becomes an `air.visible_function_table` argument (a `ptr addrspace(1)` and a location index, as a texture is), `t[i]` is `air.get_function_pointer_visible_function_table`, and `size()` / `is_null()` are the two other intrinsics; a call through the pointer is an ordinary indirect call that `metal2vulkan` resolves among the `[[visible]]` functions.  Checked on pearOS with `tests/functiontable` (`all ok`) and in CI by `compiler/smoke.sh`.  Not the same as Apple's AIR: `air.arg_type_name` says `visible_function_table`, Apple's carries the signature; no reference AIR of a table was at hand.
+
 ## Limits
 * A division by a literal zero (`x / 0.0f`) with safe math does not give infinity on pearOS: `metal2vulkan` (seen on lavapipe, 2026-12-14) returns other bits, with the same AIR a runtime zero divisor gives infinity as on a Mac.  To be fixed in `metal2vulkan`.
 * The standard library is the one of `reef-msl`, not Apple's: a program that uses a function or type it lacks does not compile (for example `mad24` of vectors).
