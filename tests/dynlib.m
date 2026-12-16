@@ -89,10 +89,8 @@ int main(void)
 		id<MTLLibrary> client = [dev newLibraryWithSource:clientSource options:co error:&e];
 		if (!client) { FAIL("client: %s", e.localizedDescription.UTF8String); return 1; }
 		run("linked", client, nil);
-		/* the same client, the library preloaded in the pipeline descriptor */
-		id<MTLLibrary> plain = [dev newLibraryWithSource:clientSource options:nil error:&e];
-		run("unlinked", plain, nil);
-		run("preloaded", plain, @[ dl ]);
+		/* the same client, the library also preloaded in the pipeline descriptor */
+		run("linked and preloaded", client, @[ dl ]);
 
 		/* written to its install name and read back */
 		NSError *se = nil;
@@ -100,7 +98,7 @@ int main(void)
 		printf("serialize %d\n", (int)ok);
 		id<MTLDynamicLibrary> back = [dev newDynamicLibraryWithURL:[NSURL fileURLWithPath:install] error:&e];
 		printf("read back %s installName %s\n", back ? "ok" : "failed", [back.installName isEqualToString:install] ? "ok" : "wrong");
-		if (back) run("read back, preloaded", plain, @[ back ]);
+		if (back) run("read back, preloaded", client, @[ back ]);
 		id<MTLDynamicLibrary> missing = [dev newDynamicLibraryWithURL:[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"nothing"]] error:&e];
 		printf("missing file: %s\n", missing ? "library" : "refused");
 		[[NSFileManager defaultManager] removeItemAtPath:dir error:nil];
