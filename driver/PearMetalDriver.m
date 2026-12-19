@@ -625,6 +625,43 @@ static dispatch_queue_t pear_completion_queue(void)
 	return q;
 }
 
+/* A present made from a scheduled handler.  Apple's samples (and Chess) present with `[cb addScheduledHandler:^{ [drawable present]; }]`: on the Mac the display then waits for
+ * the GPU's writes through the drawable's fences.  Here nothing tells the window server when the helper's work ends (see -presentDrawable: below), so such a present put the
+ * drawable's half-drawn surface on screen once and never again (CAImageQueue: one insert, then nothing; a black window).  While the scheduled handlers of a command buffer
+ * run, -[CAMetalDrawable present], -presentAtTime: and -presentAfterMinimumDuration: are held back until the buffer completes, as -presentDrawable: does. */
+static __thread id t_sched_cb;				/* the PearMTLCommandBuffer whose scheduled handlers are running on this thread */
+static IMP pear_o_present, pear_o_present_at, pear_o_present_after;
+static void pear_h_present(id d, SEL c)
+{
+	id cb = t_sched_cb;
+	if (!cb) { ((void (*)(id, SEL))pear_o_present)(d, c); return; }
+	id dr = [d retain]; [(id<MTLCommandBuffer>)cb addCompletedHandler:^(id<MTLCommandBuffer> b) { (void)b; ((void (*)(id, SEL))pear_o_present)(dr, c); __sync_fetch_and_add(&cbt_present, 1); [dr release]; }];
+}
+static void pear_h_present_at(id d, SEL c, CFTimeInterval t)
+{
+	id cb = t_sched_cb;
+	if (!cb) { ((void (*)(id, SEL, CFTimeInterval))pear_o_present_at)(d, c, t); return; }
+	id dr = [d retain]; [(id<MTLCommandBuffer>)cb addCompletedHandler:^(id<MTLCommandBuffer> b) { (void)b; ((void (*)(id, SEL, CFTimeInterval))pear_o_present_at)(dr, c, t); [dr release]; }];
+}
+static void pear_h_present_after(id d, SEL c, CFTimeInterval t)
+{
+	id cb = t_sched_cb;
+	if (!cb) { ((void (*)(id, SEL, CFTimeInterval))pear_o_present_after)(d, c, t); return; }
+	id dr = [d retain]; [(id<MTLCommandBuffer>)cb addCompletedHandler:^(id<MTLCommandBuffer> b) { (void)b; ((void (*)(id, SEL, CFTimeInterval))pear_o_present_after)(dr, c, t); [dr release]; }];
+}
+static void pear_hook_present(void)
+{
+	static BOOL done;
+	if (done) return;
+	Class k = objc_getClass("CAMetalDrawable");	/* QuartzCore's drawable class: not there until a CAMetalLayer exists */
+	if (!k) return;
+	done = YES;
+	Method m = class_getInstanceMethod(k, @selector(present)); if (m) pear_o_present = method_setImplementation(m, (IMP)pear_h_present);
+	m = class_getInstanceMethod(k, @selector(presentAtTime:)); if (m) pear_o_present_at = method_setImplementation(m, (IMP)pear_h_present_at);
+	m = class_getInstanceMethod(k, @selector(presentAfterMinimumDuration:)); if (m) pear_o_present_after = method_setImplementation(m, (IMP)pear_h_present_after);
+	if (!pear_o_present) done = NO;
+}
+
 /* PEAR_METAL_DUMP=DIR: a diagnostic: when a command buffer finishes, every IOSurface it referred to is written to DIR/surface-ID-WxH-fmtF-bprB.raw (the raw bytes of the
  * surface), so that what the GPU drew can be looked at without the window server */
 static void pear_dump_surfaces(NSArray *used)
@@ -764,7 +801,8 @@ static CFTimeInterval pear_now(void)
 	if (pmw_send(PMW_COMMIT, q.bytes, q.length, &a, nil) != 0) { [self pear_finish:MTLCommandBufferStatusError error:pmw_error(@"commit", a)]; return; }
 	_sid = pmw_u64(a, 0); _tGPUStart = pear_now();
 	pthread_mutex_lock(&_mx); _status = MTLCommandBufferStatusScheduled; pthread_cond_broadcast(&_cv); pthread_mutex_unlock(&_mx);
-	for (MTLCommandBufferHandler h in _scheduled) h(self);
+	pear_hook_present();
+	{ id was = t_sched_cb; t_sched_cb = self; for (MTLCommandBufferHandler h in _scheduled) h(self); t_sched_cb = was; }
 	pmw_send(PMW_WAIT, &_sid, 8, NULL, ^(uint32_t st, NSData *ans) {
 		uint32_t code = st ? 5 : pmw_u32(ans, 0);
 		__sync_fetch_and_add(&cbt_answer, 1);
