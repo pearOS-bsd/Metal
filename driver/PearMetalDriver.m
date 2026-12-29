@@ -9,6 +9,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <unistd.h>
+#include <errno.h>
 #include <mach/mach_time.h>
 #include <string.h>
 #include <stdio.h>
@@ -32,9 +33,11 @@ static int pmw_fd = -1;
 static pthread_mutex_t pmw_mx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pmw_cv = PTHREAD_COND_INITIALIZER;
 static uint64_t pmw_seq;
+static int pmw_dead;				/* the helper closed the connection: every handle it gave is gone, the requests fail from then on */
 static NSMutableDictionary *pmw_waiting;		/* seq -> pmw_done (asynchronous requests) or a NSMutableArray slot (synchronous ones) */
 
 static int pmw_read_all(int fd, void *p, size_t n) { size_t got = 0; while (got < n) { ssize_t k = read(fd, (char *)p + got, n - got); if (k <= 0) return -1; got += (size_t)k; } return 0; }
+static int pmw_write_all(int fd, const void *p, size_t n) { size_t done = 0; while (done < n) { ssize_t k = write(fd, (const char *)p + done, n - done); if (k < 0 && errno == EINTR) continue; if (k <= 0) return -1; done += (size_t)k; } return 0; }
 static void *pmw_reader(void *arg)
 {
 	(void)arg;
@@ -50,6 +53,15 @@ static void *pmw_reader(void *arg)
 		[w release]; [ans release];
 	}
 	say("PearMetalDriver: the Vulkan helper went away\n");
+	/* whoever waits for an answer gets an error instead of waiting for ever (the helper died, or the program would hang in its first draw) */
+	pthread_mutex_lock(&pmw_mx);
+	pmw_dead = 1;
+	NSArray *left = [pmw_waiting.allValues retain]; [pmw_waiting removeAllObjects];
+	for (id w in left) if ([w isKindOfClass:[NSMutableArray class]]) { [(NSMutableArray *)w addObject:@2]; [(NSMutableArray *)w addObject:[NSData data]]; }
+	pthread_cond_broadcast(&pmw_cv);
+	pthread_mutex_unlock(&pmw_mx);
+	for (id w in left) if (![w isKindOfClass:[NSMutableArray class]]) ((pmw_done)w)(2, nil);
+	[left release];
 	return NULL;
 }
 static int pmw_connect(void)
@@ -59,6 +71,7 @@ static int pmw_connect(void)
 	struct sockaddr_un a; memset(&a, 0, sizeof a); a.sun_family = AF_UNIX; strncpy(a.sun_path, path, sizeof a.sun_path - 1);
 	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a) != 0) { if (fd >= 0) close(fd); char b[200]; snprintf(b, sizeof b, "PearMetalDriver: no Vulkan helper at %s\n", path); say(b); return -1; }
+	int one = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);	/* a dead helper must not kill the program with SIGPIPE */
 	pmw_fd = fd; pmw_waiting = [[NSMutableDictionary alloc] init];
 	pthread_t t; pthread_create(&t, NULL, pmw_reader, NULL); pthread_detach(t);
 	return 0;
@@ -67,13 +80,11 @@ static int pmw_connect(void)
 static uint32_t pmw_send(uint32_t op, const void *body, size_t len, NSData **answer, pmw_done done)
 {
 	pthread_mutex_lock(&pmw_mx);
-	if (pmw_connect() != 0) { pthread_mutex_unlock(&pmw_mx); if (done) done(2, nil); return 2; }
+	if (pmw_dead || pmw_connect() != 0) { pthread_mutex_unlock(&pmw_mx); if (done) done(2, nil); return 2; }
 	pmw_hdr h = { op, (uint32_t)len, ++pmw_seq };
 	NSMutableArray *slot = done ? nil : [NSMutableArray array];
 	[pmw_waiting setObject:(done ? (id)[[done copy] autorelease] : (id)slot) forKey:@(h.seq)];
-	struct iovec v[2] = { { &h, sizeof h }, { (void *)body, len } };
-	(void)v;
-	write(pmw_fd, &h, sizeof h); if (len) write(pmw_fd, body, len);
+	if (pmw_write_all(pmw_fd, &h, sizeof h) || (len && pmw_write_all(pmw_fd, body, len))) shutdown(pmw_fd, SHUT_RDWR);	/* the reader sees the end and fails everything that waits, this request too */
 	if (done) { pthread_mutex_unlock(&pmw_mx); return 0; }
 	while (slot.count < 2) pthread_cond_wait(&pmw_cv, &pmw_mx);
 	uint32_t st = [slot[0] unsignedIntValue]; if (answer) *answer = slot[1];
@@ -1170,7 +1181,8 @@ static void pear_listener_hook(void);
 - (instancetype)initWithAcceleratorPort:(unsigned)port { if (getenv("PEAR_METAL_MSGLOG")) instrumentObjcMessageSends(YES); _acc = port; char b[100]; snprintf(b, sizeof b, "PearMetalDriver: initWithAcceleratorPort: %u\n", port); say(b);
 	/* without the Vulkan helper nothing would run on a GPU: there is no device, as on a Mac whose GPU has no driver (MTLCreateSystemDefaultDevice answers nil and RenderBox, Core Image ... draw on the CPU;
 	 * a device without the helper made RenderBox abort on a nil sampler state: the Dock's icons never came).  PEAR_METAL_NO_HELPER=1 keeps the device anyway, for tests of the driver alone */
-	if (pmw_connect() != 0 && !getenv("PEAR_METAL_NO_HELPER")) { [self release]; return nil; }
+	/* the same when the helper answers but has no Vulkan device (HELLO makes it): no loader, no driver, a GPU it refuses */
+	if (!getenv("PEAR_METAL_NO_HELPER")) { uint32_t v = PMW_VERSION; if (pmw_connect() != 0 || pmw_send(PMW_HELLO, &v, sizeof v, NULL, nil) != 0) { [self release]; return nil; } }
 	return self; }
 - (void)dealloc { say("PearMetalDriver: dealloc (the base class dealloc is not run)\n"); }
 - (unsigned long)featureProfile { trace("device ", @selector(featureProfile)); return 10002; }
