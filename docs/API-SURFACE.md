@@ -63,7 +63,7 @@ Order: what stops or corrupts what a real program draws, then what the four fram
 ## State of the merge of rows 7 to 12 (2026-12-14, now on main)
 Rows 7 to 12 above are on this branch and on `metal2vulkan`'s branch of the same name; they need each other.  Checked on the lab VM (the seven test programs, the SwiftUI programs on screen) and on the runner's Apple Metal.  On the GPU VM e2e `s01` passes 15/15 with them and the Dock and window glass are intact, but **`s36` could not be passed**: 13, 13, 20 and 18 of 24 with this branch, 18 and 5 of 24 with `main`'s driver and helper in the same session setup, the misses being late or lost menu input.  The same `main` passed 24/24 earlier that day.  The Finder is a client of the helper, so an effect of this branch is not excluded: run `s36` on a freshly booted VM for both before merging.
 
-## Metal on by default for applications (`wsbsd_metal_enable="AUTO"`, decided 2026-12-29)
+## Metal on by default (`wsbsd_metal_enable="AUTO"`, decided 2026-12-29)
 `iso/launchd/pearos.conf` says `AUTO`: `pear-metal-helper` starts when the machine has at least 3.5 GB of memory (`YES` starts it always, `NO` never).  A program gets a device only when the whole path works; otherwise `MTLCreateSystemDefaultDevice` answers nil and it draws on the CPU, as with Metal off:
 
 | case | what happens (`tests/helpergone`, pearOS VM) |
@@ -73,13 +73,9 @@ Rows 7 to 12 above are on this branch and on `metal2vulkan`'s branch of the same
 | helper dies under a running program | the command buffers end with an error; before, the next request killed the program with `SIGPIPE` |
 | helper dies | `daemon -r` starts it again; programs started afterwards use it, running ones keep the error |
 
-**Who gets a device.**  Applications outside `/System` and `/usr` (what a user installs: the programs that need Metal).  The system's own programs get none, so the desktop draws as it did with Metal off; `PEAR_METAL_SYSTEM=1` gives them one.  WindowServer is not a Mac program and talks to the helper itself: `boot/macdesktop` sets `WS_GLASS_GPU=0` (its software compositor would run QuartzCore's glass shaders on lavapipe for every frame).
+**Who gets a device.**  Every program, the system's too.  WindowServer is not a Mac program and talks to the helper itself: `boot/macdesktop` sets `WS_GLASS_GPU=0` (its software compositor would run QuartzCore's glass shaders on lavapipe for every frame).
 
-Why the system's programs are left out, measured with a device for everything (lavapipe):
-* The Finder's desktop drew no files and no names (one boot: still empty after 6 minutes and two restarts of the Finder; with the helper stopped and the Finder started again, all there).  Twice it came late or after a restart.  Cause not found.
-* The Dock of a cold session showed three broken icons (the last ones asked for).  `iconservicesagent`'s first renders came back nearly flat, it fell back to the bundle's `.icns`, and the Dock got garbage at 128 px.  Cause not found.
-
-Calculator and TextEdit drew right with a device.  Both bugs have to be found before the system's programs get one.
+**The empty icons (fixed 2026-12-29).**  With a device the system's icons came back empty (Finder desktop without files, broken Dock icons).  RenderBox accumulates coverage in a second color attachment, issues `memoryBarrierWithScope:afterStages:beforeStages:`, and samples that attachment in the same pass.  The driver dropped the barrier and the protocol had no command for it, so the helper read the texels from before the pass: zero coverage.  `PMWC_MEMORY_BARRIER` carries the barrier (both encoders, `textureBarrier` too); `tests/feedback` is the case (pearOS read `0 0 0 0`, the Mac `64 128 191 255`).  The helper must be built from a `metal2vulkan` that knows the command.
 
 Measured on a private VM (ISO dv26 with the changes copied in, 6 GB, 4 CPUs, lavapipe): the helper holds about 20 MB until a program uses Metal, about 150 MB with Calculator, about 500 MB when the icon agent used it too.  Calculator draws as on the Mac.  Not run: the full e2e suite, a real GPU, arm64.
 

@@ -89,6 +89,7 @@ enum pmw_cmd_code {
 	PMWC_SET_VISIBILITY = 53, /* u32 MTLVisibilityResultMode, u32 pad, u64 offset */
 	PMWC_SET_VFT = 54,	/* u32 stage (0 compute), u32 index, u64 table (0: unbind): setVisibleFunctionTable:atBufferIndex: */
 	PMWC_USE_RESOURCE = 52,	/* u32 encoder (0 compute, 1 render), u32 MTLResourceUsage, u32 MTLRenderStages, u32 texture?, u64 handle */
+	PMWC_MEMORY_BARRIER = 55, /* u32 encoder (0 compute, 1 render), u32 MTLBarrierScope, u32 after, u32 before (MTLRenderStages, 0 for compute) */
 };
 
 /* PMWC_RENDER_BEGIN: the attachments of the pass; visibility = the buffer of visibilityResultBuffer (0: none), vis_type = visibilityResultType (0 reset, 1 accumulate) */

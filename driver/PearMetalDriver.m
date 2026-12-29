@@ -10,7 +10,6 @@
 #import <objc/message.h>
 #include <unistd.h>
 #include <errno.h>
-extern int _NSGetExecutablePath(char *, uint32_t *);
 #include <mach/mach_time.h>
 #include <string.h>
 #include <stdio.h>
@@ -426,6 +425,9 @@ static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n)
 - (void)pear_keep:(id)o;
 @end
 
+/* RenderBox accumulates coverage in a color attachment that a later draw of the pass samples, with a barrier between: without it the helper reads the texels from before the pass (empty icons) */
+static void pear_barrier(NSMutableData *l, uint32_t encoder, uint32_t scope, uint32_t after, uint32_t before) { uint32_t a[4] = { encoder, scope, after, before }; pmw_rec(l, PMWC_MEMORY_BARRIER, a, sizeof a); }
+
 @interface PearMTLComputeCommandEncoder : NSObject <MTLComputeCommandEncoder>
 { @public PearMTLCommandBuffer *_cb; NSString *_label; id<MTLBuffer> _bound[31]; }
 @end
@@ -443,8 +445,9 @@ static void pmw_rec(NSMutableData *l, uint16_t code, const void *args, size_t n)
 - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i { uint32_t a[2] = { (uint32_t)i, (uint32_t)n }; pmw_rec(_cb->_list, PMWC_SET_TG_MEMORY, a, 8); }
 - (void)dispatchThreads:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { uint64_t a[6] = { g.width, g.height, g.depth, t.width, t.height, t.depth }; pmw_rec(_cb->_list, PMWC_DISPATCH_THREADS, a, sizeof a); }
 - (void)dispatchThreadgroups:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { uint64_t a[6] = { g.width, g.height, g.depth, t.width, t.height, t.depth }; pmw_rec(_cb->_list, PMWC_DISPATCH_TGROUPS, a, sizeof a); }
-- (void)memoryBarrierWithScope:(MTLBarrierScope)s {}
-- (void)memoryBarrierWithResources:(const id<MTLResource> *)r count:(NSUInteger)n {}
+- (void)memoryBarrierWithScope:(MTLBarrierScope)s { pear_barrier(_cb->_list, 0, (uint32_t)s, 0, 0); }
+/* one global barrier over buffers and textures: what the named resources need, and more */
+- (void)memoryBarrierWithResources:(const id<MTLResource> *)r count:(NSUInteger)n { if (n) pear_barrier(_cb->_list, 0, MTLBarrierScopeBuffers | MTLBarrierScopeTextures, 0, 0); }
 - (void)updateFence:(id<MTLFence>)f {}
 - (void)waitForFence:(id<MTLFence>)f {}
 - (void)pushDebugGroup:(NSString *)s {}
@@ -578,10 +581,11 @@ static pmw_stencil pear_stencil(MTLStencilDescriptor *x)
 { [_cb pear_keep:ib]; struct { uint32_t p, t; uint64_t n, ib, o, ic; int64_t bv; uint64_t bi; } a = { (uint32_t)p, (uint32_t)t, n, ((PearMTLBuffer *)ib)->_h, o, ic, bv, bi }; pmw_rec(_l, PMWC_DRAW_INDEXED, &a, sizeof a); }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)p indexCount:(NSUInteger)n indexType:(MTLIndexType)t indexBuffer:(id<MTLBuffer>)ib indexBufferOffset:(NSUInteger)o instanceCount:(NSUInteger)ic { [self drawIndexedPrimitives:p indexCount:n indexType:t indexBuffer:ib indexBufferOffset:o instanceCount:ic baseVertex:0 baseInstance:0]; }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)p indexCount:(NSUInteger)n indexType:(MTLIndexType)t indexBuffer:(id<MTLBuffer>)ib indexBufferOffset:(NSUInteger)o { [self drawIndexedPrimitives:p indexCount:n indexType:t indexBuffer:ib indexBufferOffset:o instanceCount:1 baseVertex:0 baseInstance:0]; }
-- (void)memoryBarrierWithScope:(MTLBarrierScope)s afterStages:(MTLRenderStages)a beforeStages:(MTLRenderStages)b {}
+- (void)memoryBarrierWithScope:(MTLBarrierScope)s afterStages:(MTLRenderStages)a beforeStages:(MTLRenderStages)b { pear_barrier(_l, 1, (uint32_t)s, (uint32_t)a, (uint32_t)b); }
+- (void)memoryBarrierWithResources:(const id<MTLResource> *)r count:(NSUInteger)n afterStages:(MTLRenderStages)a beforeStages:(MTLRenderStages)b { if (n) pear_barrier(_l, 1, MTLBarrierScopeBuffers | MTLBarrierScopeTextures | MTLBarrierScopeRenderTargets, (uint32_t)a, (uint32_t)b); }
 - (void)updateFence:(id<MTLFence>)f afterStages:(MTLRenderStages)s {}
 - (void)waitForFence:(id<MTLFence>)f beforeStages:(MTLRenderStages)s {}
-- (void)textureBarrier {}
+- (void)textureBarrier { pear_barrier(_l, 1, MTLBarrierScopeRenderTargets, MTLRenderStageFragment, MTLRenderStageFragment); }
 - (void)pushDebugGroup:(NSString *)s {}
 - (void)popDebugGroup {}
 - (void)insertDebugSignpost:(NSString *)s {}
@@ -1179,19 +1183,10 @@ static void pear_listener_hook(void);
 		free(cl);
 	}
 }
-/* The programs of the system (/System, /usr: the desktop) get no device for now, so they draw as they always did: with one, on lavapipe, the Finder's desktop stayed empty and the icon
- * agent returned broken pictures (2026-12-29, docs/API-SURFACE.md).  Applications elsewhere get the device.  PEAR_METAL_SYSTEM=1: the system's programs too. */
-static int pear_system_program(void)
-{
-	char path[1024]; uint32_t n = sizeof path;
-	if (getenv("PEAR_METAL_SYSTEM") || _NSGetExecutablePath(path, &n) != 0) return 0;
-	return !strncmp(path, "/System/", 8) || !strncmp(path, "/usr/", 5);
-}
 - (instancetype)initWithAcceleratorPort:(unsigned)port { if (getenv("PEAR_METAL_MSGLOG")) instrumentObjcMessageSends(YES); _acc = port; char b[100]; snprintf(b, sizeof b, "PearMetalDriver: initWithAcceleratorPort: %u\n", port); say(b);
 	/* without the Vulkan helper nothing would run on a GPU: there is no device, as on a Mac whose GPU has no driver (MTLCreateSystemDefaultDevice answers nil and RenderBox, Core Image ... draw on the CPU;
 	 * a device without the helper made RenderBox abort on a nil sampler state: the Dock's icons never came).  PEAR_METAL_NO_HELPER=1 keeps the device anyway, for tests of the driver alone */
 	/* the same when the helper answers but has no Vulkan device (HELLO makes it): no loader, no driver, a GPU it refuses */
-	if (pear_system_program()) { [self release]; return nil; }
 	if (!getenv("PEAR_METAL_NO_HELPER")) { uint32_t v = PMW_VERSION; if (pmw_connect() != 0 || pmw_send(PMW_HELLO, &v, sizeof v, NULL, nil) != 0) { [self release]; return nil; } }
 	return self; }
 - (void)dealloc { say("PearMetalDriver: dealloc (the base class dealloc is not run)\n"); }
