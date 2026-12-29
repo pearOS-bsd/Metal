@@ -114,6 +114,19 @@ int main(int argc, char **argv)
 		[vc commit]; done(vc);
 		{ const float *f = out.contents; SAY(f[0] == 0 && f[2] == 1 && f[3] == 1 && sv.swizzle.red == MTLTextureSwizzleBlue, "swizzled view reads %g %g %g %g", f[0], f[1], f[2], f[3]); }
 
+		/* macOS 26: the same views from an MTLTextureViewDescriptor */
+		Class vdc = NSClassFromString(@"MTLTextureViewDescriptor");
+		if (vdc) {
+			id vd = [vdc new];
+			[vd setValue:@(MTLPixelFormatRGBA8Unorm) forKey:@"pixelFormat"]; [vd setValue:@(MTLTextureType2D) forKey:@"textureType"];
+			[vd setValue:[NSValue valueWithRange:NSMakeRange(1, 1)] forKey:@"levelRange"]; [vd setValue:[NSValue valueWithRange:NSMakeRange(1, 1)] forKey:@"sliceRange"];
+			SEL nv = NSSelectorFromString(@"newTextureViewWithDescriptor:");
+			id<MTLTexture> dv = ((id (*)(id, SEL, id))objc_msgSend)(arr, nv, vd);
+			uint32_t g2[4] = { 0 }; [dv getBytes:g2 bytesPerRow:8 fromRegion:MTLRegionMake2D(0, 0, 2, 2) mipmapLevel:0];
+			SAY(dv.width == 2 && dv.textureType == MTLTextureType2D && dv.parentRelativeLevel == 1 && dv.parentRelativeSlice == 1 && g2[3] == (0xff000000u | 3),
+			    "descriptor view: %lux%lu, texel %08x, swizzle %lu %lu %lu %lu", (unsigned long)dv.width, (unsigned long)dv.height, g2[3], (unsigned long)dv.swizzle.red, (unsigned long)dv.swizzle.green, (unsigned long)dv.swizzle.blue, (unsigned long)dv.swizzle.alpha);
+		}
+
 		/* the device's no-copy linear texture (what QuartzCore and RenderBox reference) */
 		size_t page = (size_t)getpagesize(), len = 16384 > page ? 16384 : page;
 		void *mem = NULL; posix_memalign(&mem, page, len); memset(mem, 0, len);

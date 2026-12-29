@@ -1,6 +1,14 @@
 /* more.inc (BSD-2-Clause), part of PearMetalDriver.m: texture views, heaps, events and fences, indirect draws and dispatches, resource use, argument encoders
  * and the device's answers to its feature queries (rows 7 to 12 of docs/API-SURFACE.md). */
 
+@protocol PearViewDescriptor
+- (MTLPixelFormat)pixelFormat;
+- (MTLTextureType)textureType;
+- (NSRange)levelRange;
+- (NSRange)sliceRange;
+- (MTLTextureSwizzleChannels)swizzle;
+@end
+
 /* ---- textures: views of a part of a texture, and what Metal's users ask of any resource ---- */
 @implementation PearMTLTexture (More)
 - (MTLResourceID)gpuResourceID { MTLResourceID r; r._impl = _rid; return r; }
@@ -26,6 +34,13 @@
 {
 	uint8_t s[4] = { (uint8_t)c.red, (uint8_t)c.green, (uint8_t)c.blue, (uint8_t)c.alpha };
 	return [self pear_view:f type:ty level:levels.location count:levels.length slice:slices.location count:slices.length swizzle:s];
+}
+/* macOS 26: the same view, described by an object (Apple's MTLTextureViewDescriptor; read through PearViewDescriptor, so older SDKs build this too) */
+- (id<MTLTexture>)newTextureViewWithDescriptor:(id<PearViewDescriptor>)d
+{
+	MTLTextureSwizzleChannels c = d.swizzle;
+	uint8_t s[4] = { (uint8_t)c.red, (uint8_t)c.green, (uint8_t)c.blue, (uint8_t)c.alpha };
+	return [self pear_view:d.pixelFormat type:d.textureType level:d.levelRange.location count:d.levelRange.length slice:d.sliceRange.location count:d.sliceRange.length swizzle:s];
 }
 - (MTLTextureSwizzleChannels)swizzle
 {

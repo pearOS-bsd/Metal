@@ -10,6 +10,7 @@
 #import <objc/message.h>
 #include <unistd.h>
 #include <errno.h>
+extern int _NSGetExecutablePath(char *, uint32_t *);
 #include <mach/mach_time.h>
 #include <string.h>
 #include <stdio.h>
@@ -1178,10 +1179,19 @@ static void pear_listener_hook(void);
 		free(cl);
 	}
 }
+/* The programs of the system (/System, /usr: the desktop) get no device for now, so they draw as they always did: with one, on lavapipe, the Finder's desktop stayed empty and the icon
+ * agent returned broken pictures (2026-12-29, docs/API-SURFACE.md).  Applications elsewhere get the device.  PEAR_METAL_SYSTEM=1: the system's programs too. */
+static int pear_system_program(void)
+{
+	char path[1024]; uint32_t n = sizeof path;
+	if (getenv("PEAR_METAL_SYSTEM") || _NSGetExecutablePath(path, &n) != 0) return 0;
+	return !strncmp(path, "/System/", 8) || !strncmp(path, "/usr/", 5);
+}
 - (instancetype)initWithAcceleratorPort:(unsigned)port { if (getenv("PEAR_METAL_MSGLOG")) instrumentObjcMessageSends(YES); _acc = port; char b[100]; snprintf(b, sizeof b, "PearMetalDriver: initWithAcceleratorPort: %u\n", port); say(b);
 	/* without the Vulkan helper nothing would run on a GPU: there is no device, as on a Mac whose GPU has no driver (MTLCreateSystemDefaultDevice answers nil and RenderBox, Core Image ... draw on the CPU;
 	 * a device without the helper made RenderBox abort on a nil sampler state: the Dock's icons never came).  PEAR_METAL_NO_HELPER=1 keeps the device anyway, for tests of the driver alone */
 	/* the same when the helper answers but has no Vulkan device (HELLO makes it): no loader, no driver, a GPU it refuses */
+	if (pear_system_program()) { [self release]; return nil; }
 	if (!getenv("PEAR_METAL_NO_HELPER")) { uint32_t v = PMW_VERSION; if (pmw_connect() != 0 || pmw_send(PMW_HELLO, &v, sizeof v, NULL, nil) != 0) { [self release]; return nil; } }
 	return self; }
 - (void)dealloc { say("PearMetalDriver: dealloc (the base class dealloc is not run)\n"); }
