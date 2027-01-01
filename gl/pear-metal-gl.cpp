@@ -31,6 +31,9 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 #include <gbm.h>
 #include <EGL/egl.h>
@@ -52,6 +55,34 @@ static int trace, stats;
 
 static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 
+/* ---- waiting for the GPU ---- */
+/* QEMU looks at virgl's fences from a 10 ms timer, so a wait takes about 11 ms however little there is to draw (gl/README.md).  It also looks whenever
+ * the guest queues a command.  So while a request is served a second context on a thread of its own queues a tiny one every PEAR_GL_KICK_US (200)
+ * microseconds.  PEAR_GL_KICK=0 turns it off; no other renderer needs it. */
+static std::mutex kick_lock;
+static std::condition_variable kick_wake;
+static bool kick_wanted;
+
+static void kicker(EGLDisplay d, EGLContext ctx, int us)
+{
+	eglBindAPI(EGL_OPENGL_API);
+	if (!eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx)) return;
+	GLuint t, f;
+	glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 1, 1);
+	glGenFramebuffers(1, &f); glBindFramebuffer(GL_FRAMEBUFFER, f); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
+	for (;;) {
+		{ std::unique_lock<std::mutex> l(kick_lock); kick_wake.wait(l, [] { return kick_wanted; }); }
+		usleep(us);
+		glClear(GL_COLOR_BUFFER_BIT); glFlush();
+	}
+}
+static void kick(bool on)
+{
+	{ std::lock_guard<std::mutex> l(kick_lock); kick_wanted = on; }
+	if (on) kick_wake.notify_one();
+}
+struct Waiting { Waiting() { kick(true); } ~Waiting() { kick(false); } };
+
 /* ---- the context ---- */
 /* the GPU of the render node; without one (CI) Mesa's surfaceless platform, that is software */
 static void gl_open(const char *node)
@@ -66,6 +97,11 @@ static void gl_open(const char *node)
 	EGLint a[] = { EGL_CONTEXT_MAJOR_VERSION, 4, EGL_CONTEXT_MINOR_VERSION, 3, EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE };
 	EGLContext c = eglCreateContext(d, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, a);
 	if (c == EGL_NO_CONTEXT || !eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, c)) errx(1, "no OpenGL 4.3 context");
+	const char *k = getenv("PEAR_GL_KICK"), *us = getenv("PEAR_GL_KICK_US");
+	if ((!k || atoi(k)) && !strncmp((const char *)glGetString(GL_RENDERER), "virgl", 5)) {
+		EGLContext second = eglCreateContext(d, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, a);
+		if (second != EGL_NO_CONTEXT) std::thread(kicker, d, second, us ? atoi(us) : 200).detach();
+	}
 	/* Metal's clip space and framebuffer: depth 0..1, row 0 of a target is its top */
 	glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -669,7 +705,7 @@ struct Run {
 
 	void finish()
 	{
-		glFinish();	/* on virtio this takes about 10 ms however little there is to draw; polling a fence takes as long */
+		glFinish();
 		double t = now_ms();
 		for (auto &b : out) if (b->shm) { glBindBuffer(GL_COPY_READ_BUFFER, b->gl); glGetBufferSubData(GL_COPY_READ_BUFFER, 0, b->len, b->shm->p); }
 		while (!wrote.empty()) { auto b = wrote.begin()->first; flush_wrote(b); }
@@ -701,6 +737,8 @@ static std::map<uint64_t, std::string> results;		/* submission id -> error text 
 
 static void request(Client &c, uint32_t op, Reader &r, Bytes &a)
 {
+	std::unique_ptr<Waiting> waiting;
+	if (op == PMW_COMMIT || op == PMW_TEXTURE_GET) waiting.reset(new Waiting);
 	auto add = [&](std::shared_ptr<Object> o) { uint64_t h = next_handle++; c.objects[h] = o; put(a, h); return h; };
 	switch (op) {
 	case PMW_HELLO: {
