@@ -57,7 +57,7 @@ static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &
 
 /* ---- waiting for the GPU ---- */
 /* QEMU looks at virgl's fences from a 10 ms timer, so a wait takes about 11 ms however little there is to draw (gl/README.md).  It also looks whenever
- * the guest queues a command.  So while a request is served a second context on a thread of its own queues a tiny one every PEAR_GL_KICK_US (200)
+ * the guest queues a command.  So while the GPU is waited for a second context on a thread of its own queues a tiny one every PEAR_GL_KICK_US (200)
  * microseconds.  PEAR_GL_KICK=0 turns it off; no other renderer needs it. */
 static std::mutex kick_lock;
 static std::condition_variable kick_wake;
@@ -705,6 +705,7 @@ struct Run {
 
 	void finish()
 	{
+		Waiting waiting;		/* only while waiting: kicks between the draws make the host switch contexts */
 		glFinish();
 		double t = now_ms();
 		for (auto &b : out) if (b->shm) { glBindBuffer(GL_COPY_READ_BUFFER, b->gl); glGetBufferSubData(GL_COPY_READ_BUFFER, 0, b->len, b->shm->p); }
@@ -738,7 +739,7 @@ static std::map<uint64_t, std::string> results;		/* submission id -> error text 
 static void request(Client &c, uint32_t op, Reader &r, Bytes &a)
 {
 	std::unique_ptr<Waiting> waiting;
-	if (op == PMW_COMMIT || op == PMW_TEXTURE_GET) waiting.reset(new Waiting);
+	if (op == PMW_TEXTURE_GET) waiting.reset(new Waiting);
 	auto add = [&](std::shared_ptr<Object> o) { uint64_t h = next_handle++; c.objects[h] = o; put(a, h); return h; };
 	switch (op) {
 	case PMW_HELLO: {
