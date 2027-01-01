@@ -313,6 +313,8 @@ struct Run {
 	std::shared_ptr<ComputePso> cpso;
 	std::set<std::shared_ptr<Buffer>> in, out;
 	std::set<std::shared_ptr<Texture>> tin, tout;
+	/* buffers a blit wrote without reading: only those ranges go back to the program (a compositor reads back its damaged rectangle into a buffer of screen size) */
+	std::map<std::shared_ptr<Buffer>, std::vector<std::pair<size_t, size_t>>> wrote;
 	GLuint fbo = 0, transient[64] = { 0 }; int ntransient = 0;
 	std::shared_ptr<Texture> targets[8];
 	std::shared_ptr<DepthStencil> ds; uint32_t ref[2] = { 0, 0 };
@@ -320,9 +322,18 @@ struct Run {
 	Run(Client &cl) : c(cl) {}
 	~Run() { if (fbo) glDeleteFramebuffers(1, &fbo); glDeleteBuffers(64, transient); }
 
+	void flush_wrote(const std::shared_ptr<Buffer> &b)
+	{
+		auto i = wrote.find(b);
+		if (i == wrote.end()) return;
+		glBindBuffer(GL_COPY_READ_BUFFER, b->gl);
+		for (auto &r : i->second) glGetBufferSubData(GL_COPY_READ_BUFFER, r.first, r.second, b->shm->p + r.first);
+		wrote.erase(i);
+	}
 	void sync_in(const std::shared_ptr<Buffer> &b)
 	{
 		if (!b->shm || !in.insert(b).second) return;
+		flush_wrote(b);
 		double t = now_ms();
 		glBindBuffer(GL_COPY_WRITE_BUFFER, b->gl); glBufferSubData(GL_COPY_WRITE_BUFFER, 0, b->len, b->shm->p);
 		upload_ms += now_ms() - t;
@@ -640,7 +651,12 @@ struct Run {
 				for (auto &v : o) v = a.get<uint64_t>();
 				for (auto &v : n) v = a.get<uint64_t>();
 				auto b = c.get<Buffer>(a.get<uint64_t>()); uint64_t off = a.get<uint64_t>(), bpr = a.get<uint64_t>();
-				sync_in(t); sync_in(b); out.insert(b);
+				sync_in(t);
+				if (b->shm && !in.count(b)) {
+					size_t row = n[0] * t->f.bytes, rows = n[1];
+					if (bpr == row) { row *= rows; rows = 1; }
+					for (size_t y = 0; y < rows && row; y++) wrote[b].push_back({ off + y * bpr, row });
+				} else if (b->shm) out.insert(b);
 				glBindBuffer(GL_PIXEL_PACK_BUFFER, b->gl);
 				read_pixels(*t, level, o[0], o[1], n[0], n[1], bpr, (void *)off);
 				glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
@@ -656,6 +672,7 @@ struct Run {
 		glFinish();	/* on virtio this takes about 10 ms however little there is to draw; polling a fence takes as long */
 		double t = now_ms();
 		for (auto &b : out) if (b->shm) { glBindBuffer(GL_COPY_READ_BUFFER, b->gl); glGetBufferSubData(GL_COPY_READ_BUFFER, 0, b->len, b->shm->p); }
+		while (!wrote.empty()) { auto b = wrote.begin()->first; flush_wrote(b); }
 		for (auto &tx : tout) if (tx->shm) read_pixels(*tx, 0, 0, 0, tx->w, tx->h, tx->bpr, tx->shm->p + tx->offset);
 		download_ms = now_ms() - t;
 	}
