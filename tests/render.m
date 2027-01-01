@@ -1,5 +1,6 @@
 /* render: a render pass through the Metal API, checked on the CPU.
  *   render make OUT.metallib   (on a Mac with a GPU: the shaders below compiled by the real Metal, serialized as a dynamic library)
+ *   render source        (the shaders compiled as it runs)
  *   render LIB.metallib        (anywhere: clear an 8x8 RGBA8 texture to blue, draw the top-left quarter orange, read it back, check every texel)
  * Build on a Mac: clang -fobjc-arc -framework Foundation -framework Metal tests/render.m -o render */
 #import <Foundation/Foundation.h>
@@ -27,7 +28,8 @@ int main(int argc, char **argv)
 			printf("render: %s %s\n", ok ? "wrote" : "FAILED", ok ? argv[2] : e.localizedDescription.UTF8String);
 			return ok ? 0 : 1;
 		}
-		id<MTLLibrary> lib = [dev newLibraryWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&e];
+		id<MTLLibrary> lib = !strcmp(argv[1], "source") ? [dev newLibraryWithSource:src options:nil error:&e]
+			: [dev newLibraryWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&e];
 		printf("render: library %s\n", lib ? [lib.functionNames componentsJoinedByString:@" "].UTF8String : e.localizedDescription.UTF8String);
 		MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
 		pd.vertexFunction = [lib newFunctionWithName:@"quad_vertex"]; pd.fragmentFunction = [lib newFunctionWithName:@"quad_fragment"];

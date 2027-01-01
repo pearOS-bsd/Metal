@@ -10,6 +10,8 @@ Tests (build on a Mac, run on both): `tests/compute`, `tests/render`, `tests/sur
 
 Shaders from source (`newLibraryWithSource:`) are compiled by `pear-msl` (`compiler/`): `docs/MSL.md`.
 
+`gl/`: a second helper over OpenGL for machines without Vulkan acceleration (probe, [gl/README.md](gl/README.md)).
+
 ## Plan
 1. Surface first: `docs/API-SURFACE.md` lists every `MTL*` symbol and protocol selector that real RenderBox, SwiftUICore, QuartzCore and CoreImage import (read with REA from the cache, never committed), ordered by use.
 2. `MTLCreateSystemDefaultDevice` + queue + buffer + texture + render pass over Vulkan (Mesa lavapipe in the VM, virgl / real GPU later); `IOSurface`-backed textures.

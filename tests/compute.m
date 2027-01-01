@@ -1,5 +1,6 @@
 /* compute: a compute dispatch through the Metal API, checked on the CPU.
  *   compute make OUT.metallib   (on a Mac with a GPU: the kernel below compiled by the real Metal, serialized as a dynamic library)
+ *   compute source        (the shaders compiled as it runs)
  *   compute LIB.metallib        (anywhere: load it, run scale_and_offset over 1000 floats, check out[i] = in[i] * 2 + i)
  * Build on a Mac: clang -fobjc-arc -framework Foundation -framework Metal tests/compute.m -o compute */
 #import <Foundation/Foundation.h>
@@ -25,7 +26,8 @@ int main(int argc, char **argv)
 			printf("compute: %s %s\n", ok ? "wrote" : "FAILED", ok ? argv[2] : e.localizedDescription.UTF8String);
 			return ok ? 0 : 1;
 		}
-		id<MTLLibrary> lib = [dev newLibraryWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&e];
+		id<MTLLibrary> lib = !strcmp(argv[1], "source") ? [dev newLibraryWithSource:src options:nil error:&e]
+			: [dev newLibraryWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&e];
 		printf("compute: library %s, functions %s\n", lib ? "ok" : e.localizedDescription.UTF8String, lib ? [lib.functionNames componentsJoinedByString:@" "].UTF8String : "-");
 		id<MTLFunction> f = [lib newFunctionWithName:@"scale_and_offset"];
 		id<MTLComputePipelineState> pso = f ? [dev newComputePipelineStateWithFunction:f error:&e] : nil;

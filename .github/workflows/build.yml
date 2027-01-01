@@ -11,8 +11,8 @@ jobs:
         run: sh driver/build.sh "$RUNNER_TEMP/out"
       - name: tests build
         run: |
-          for t in compute render feedback helpergone nocopy state features objects msl parallel archive counters raster icb visibility functiontable dynlib; do
-            clang -arch x86_64 -fobjc-arc -framework Foundation -framework Metal "tests/$t.m" -o "$RUNNER_TEMP/$t"
+          for t in compute render feedback helpergone nocopy state features objects msl parallel archive counters raster icb visibility functiontable dynlib art surface glasspic; do
+            clang -arch x86_64 -fobjc-arc -framework Foundation -framework Metal -framework IOSurface "tests/$t.m" -o "$RUNNER_TEMP/$t"
           done
           clang -arch x86_64 -framework Foundation -framework Metal tools/apisurface/apisurface.c -o "$RUNNER_TEMP/apisurface"
       - name: tests run (Apple's Metal)
@@ -56,3 +56,20 @@ jobs:
           usesh: true
           prepare: pkg install -y llvm19
           run: sh compiler/smoke.sh /tmp/msl-out
+  gl:
+    # pear-metal-gl (gl/: the helper over OpenGL) on FreeBSD: builds with the translator of upstream/, and a library from source, a kernel and a
+    # render pass run through its socket with Mesa's software OpenGL (gl/smoke.c)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: pearOS-bsd/darwinator
+          path: darwinator
+      - run: sudo apt-get update
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.3"
+          usesh: true
+          prepare: pkg install -y llvm19 libglvnd mesa-libs mesa-dri libdrm
+          run: DARWINATOR="$PWD/darwinator" sh gl/smoke.sh /tmp/gl-out

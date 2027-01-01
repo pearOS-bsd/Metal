@@ -1,6 +1,6 @@
 /* surface: draws into a texture over an IOSurface (newTextureWithDescriptor:iosurface:plane:, as CAMetalLayer's drawables are) and reads the
  * pixels back from the surface's memory on the CPU (IOSurfaceGetBaseAddress), not through Metal: what the window server sees.
- *   surface LIB.metallib [OUT.ppm]   (LIB: art_vertex + art_fragment of tests/art, see tools/air)
+ *   surface LIB.metallib [OUT.ppm]   (LIB: art_vertex + art_fragment of tests/art, see tools/air; or their source, a .metal file)
  * Build on a Mac: clang -fobjc-arc -framework Foundation -framework Metal -framework IOSurface tests/surface.m -o surface */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -19,7 +19,9 @@ int main(int argc, char **argv)
 		id<MTLTexture> tex = [dev newTextureWithDescriptor:td iosurface:s plane:0];
 		printf("surface: texture %s (iosurface %s)\n", tex ? "ok" : "FAILED", tex.iosurface == s ? "same" : "different");
 		if (!tex) return 1;
-		id<MTLLibrary> lib = [dev newLibraryWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&e];
+		id<MTLLibrary> lib = [@(argv[1]).pathExtension isEqualToString:@"metal"]
+			? [dev newLibraryWithSource:[NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:&e] options:nil error:&e]
+			: [dev newLibraryWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&e];
 		MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
 		pd.vertexFunction = [lib newFunctionWithName:@"art_vertex"]; pd.fragmentFunction = [lib newFunctionWithName:@"art_fragment"];
 		pd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;

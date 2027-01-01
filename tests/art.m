@@ -1,6 +1,7 @@
 /* art: a full-screen fragment shader (Mandelbrot with a rainbow palette and glowing rings) rendered by the Metal API into a
  * 768 x 768 texture, read back and written as a binary PPM.  Shows that a real picture comes out of PearMetalDriver + the helper.
  *   art LIB.metallib OUT.ppm      (LIB: art_vertex + art_fragment, see tools/air)
+ *   art SOURCE.metal OUT.ppm      (compiled as it loads: the reference picture on a Mac)
  * Build on a Mac: clang -fobjc-arc -framework Foundation -framework Metal tests/art.m -o art */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -11,7 +12,9 @@ int main(int argc, char **argv)
 		if (argc < 3) return 2;
 		id<MTLDevice> dev = MTLCreateSystemDefaultDevice(); NSError *e = nil;
 		printf("art: device %s\n", dev.name.UTF8String);
-		id<MTLLibrary> lib = [dev newLibraryWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&e];
+		id<MTLLibrary> lib = [@(argv[1]).pathExtension isEqualToString:@"metal"]
+			? [dev newLibraryWithSource:[NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:&e] options:nil error:&e]
+			: [dev newLibraryWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&e];
 		MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
 		pd.vertexFunction = [lib newFunctionWithName:@"art_vertex"]; pd.fragmentFunction = [lib newFunctionWithName:@"art_fragment"];
 		pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
